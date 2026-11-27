@@ -3,6 +3,7 @@
 //   2. Connected Stores: optional sign-ins & Exophase for achievements and owned games.
 //   3. Detected Games: one row per custom store with a clickable count pill (like steam-cartridges' Library Analytics).
 import { useEffect, useState } from "react";
+import { logger } from "../logger";
 import { PanelSection } from "@steambrew/client";
 import { gogSignIn } from "../store-login";
 import { exophaseConnected, storeSignedIn } from "../live-unlocks";
@@ -24,7 +25,7 @@ interface Accounts {
     epic: { found: boolean; private: boolean };
     xbox: { signed_in: boolean; expired?: boolean; gamertag?: string };
     gog?: { signed_in: boolean; expired?: boolean };
-    ubisoft?: { signed_in: boolean; expired?: boolean };
+    ubisoft?: { signed_in: boolean; expired?: boolean; launcher?: boolean };
     exophase?: { configured: boolean; username?: string; services?: string[] };
 }
 
@@ -53,7 +54,28 @@ function exophaseSummary(exo: Accounts["exophase"]): string {
  * An account's button: blue "Synced" while the sign-in works (select it to sign out), red "Expired" when the store refused the
  * stored sign-in (select it to sign in again, the same flow), else "Sign in".
  */
-function accountRow(label: string, acct: Account | undefined, extra: { synced: string; out: string }, onSignIn: () => void, onSignOut: () => void) {
+/** 0.2.0: the last answer, kept across openings of the panel, so a signed-in store never shows "Sign in" while it is read. */
+let lastAccounts: Accounts | null = null;
+let lastDetected: DetectedStoreRow[] | null = null;
+let opens = 0;
+
+/** Where each store's games come from: every store is read from this PC; Exophase only adds achievements to them. */
+const STORE_SOURCES: Record<string, string> = {
+    xbox: "Installed Xbox app games on this PC; owned ones too once signed in to Xbox",
+    rockstar: "Games installed through the Rockstar Games Launcher on this PC",
+    gog: "Games installed through GOG Galaxy on this PC",
+    ubisoft: "Games installed through Ubisoft Connect on this PC",
+    ea: "EA app games on this PC (detection still being built)",
+    battlenet: "Games installed through the Battle.net app on this PC",
+    humble: "Games installed through the Humble app on this PC",
+    amazon: "Games installed through Amazon Games on this PC",
+    itch: "Reads the itch.io desktop app's library on this PC (install the itch app)",
+};
+
+function accountRow(label: string, acct: Account | undefined, extra: { synced: string; out: string }, onSignIn: () => void, onSignOut: () => void, checking = false) {
+    if (checking && !acct) {
+        return <ButtonRow label={label} description="Checking..." buttonLabel="..." disabled={true} onClick={() => undefined} />;
+    }
     if (acct?.expired) {
         return <ButtonRow label={label} description="Sign in again to sync" buttonLabel="Expired" tone="bad" onClick={onSignIn} />;
     }
@@ -111,16 +133,24 @@ export function ThirdPartySection() {
     const [hideNoise, setHideNoise] = useSetting("hideNoise");
     const [skipOnSteam, setSkipOnSteam] = useSetting("skipOnSteam");
     const [fillFrom, setFillFrom] = useSetting("fillFromSources");
-    const [accounts, setAccounts] = useState<Accounts | null>(null);
-    const [detected, setDetected] = useState<DetectedStoreRow[] | null>(null);
+    const [accounts, setAccounts] = useState<Accounts | null>(lastAccounts);
+    const [detected, setDetected] = useState<DetectedStoreRow[] | null>(lastDetected);
 
+    // Opening the panel reads the accounts (from disk: no store is asked) and scans the PC's stores again; the log says how long
     const refresh = () => {
+        const t0 = Date.now();
         backend
             .storeAccounts()
             .then((a) => {
-                if (a && typeof a === "object" && a.epic && a.xbox) setAccounts(a as Accounts);
+                if (a && typeof a === "object" && a.epic && a.xbox) {
+                    lastAccounts = a as Accounts;
+                    setAccounts(a as Accounts);
+                    logger.note(`[settings] accounts read ms=${Date.now() - t0} xbox=${a.xbox?.signed_in === true}${a.xbox?.expired ? "(expired)" : ""} gog=${a.gog?.signed_in === true}${a.gog?.expired ? "(expired)" : ""} ubisoft=${a.ubisoft?.signed_in === true}${a.ubisoft?.expired ? "(expired)" : ""} ubisoft-launcher=${a.ubisoft?.launcher === true} exophase=${a.exophase?.configured === true}`);
+                } else {
+                    logger.warn(`[settings] accounts read ok=false ms=${Date.now() - t0} answer=${a ? "incomplete" : "none"}`);
+                }
             })
-            .catch(() => {});
+            .catch((err) => logger.warn(`[settings] accounts read ok=false ms=${Date.now() - t0}:`, err));
         backend
             .storeInstalledGames(true, activeServices.epicEnabled === true, true, "launcher", [...MORE_STORE_IDS])
             .then((r) => {
@@ -133,15 +163,20 @@ export function ThirdPartySection() {
                         installedOnly === true,
                     ),
                 }));
+                lastDetected = rows;
                 setDetected(rows);
+                logger.note(`[settings] stores scanned ms=${Date.now() - t0} ${rows.map((row) => `${row.id}=${row.games.length}`).join(" ")}`);
             })
-            .catch(() => {});
+            .catch((err) => logger.warn(`[settings] stores scan ok=false ms=${Date.now() - t0}:`, err));
     };
 
     useEffect(() => {
+        opens++;
+        if (opens <= 3 || opens % 10 === 0) logger.note(`[settings] panel opened n=${opens} cached-accounts=${lastAccounts !== null}`);
         refresh();
     }, [installedOnly]);
 
+    const checking = accounts === null;
     const startSignIn = () => openXboxDialog(refresh);
 
     const signOut = async () => {
@@ -161,6 +196,7 @@ export function ThirdPartySection() {
             });
             return;
         }
+        logger.note(`[signin] gog route=window ok=${r.ok === true}${r.ok ? "" : ` error=${String(r.error ?? "none").slice(0, 60)}`}`);
         setGogMsg(r.ok ? "Signed in to GOG." : r.error ?? "Not signed in.");
         if (r.ok) storeSignedIn("gog");
         refresh();
@@ -239,7 +275,7 @@ export function ThirdPartySection() {
                         ) : (
                             <ButtonRow
                                 label="Exophase"
-                                description="Public profile username — achievements for EA, Battle.net, and any store you are not signed in to"
+                                description="Achievements only, from your public profile, for games already found on this PC (EA, Battle.net, and stores you are not signed in to). It never adds games"
                                 buttonLabel="Connect"
                                 onClick={openExophase}
                             />
@@ -253,6 +289,7 @@ export function ThirdPartySection() {
                             },
                             startSignIn,
                             signOut,
+                            checking,
                         )}
                         {accountRow(
                             "GOG",
@@ -263,6 +300,7 @@ export function ThirdPartySection() {
                             },
                             () => void startGog(),
                             () => void backend.gogSignOut().then(refresh),
+                            checking,
                         )}
                         {accountRow(
                             "Ubisoft",
@@ -270,9 +308,13 @@ export function ThirdPartySection() {
                             {
                                 synced: "Select to sign out",
                                 out: exoOn ? "Optional — Ubisoft API (using Exophase for achievements)" : "Optional — Ubisoft API achievements",
+                                ...(accounts?.ubisoft && accounts.ubisoft.launcher === false
+                                    ? { synced: "Ubisoft Connect is not installed on this PC: achievements need a game installed through it. Select to sign out" }
+                                    : {}),
                             },
                             openUbi,
                             () => void backend.ubisoftSignOut().then(refresh),
+                            checking,
                         )}
                     </>
                 </Blocks>
@@ -284,6 +326,7 @@ export function ThirdPartySection() {
                             <StatRow
                                 key={row.id}
                                 label={row.label}
+                                description={STORE_SOURCES[row.id]}
                                 value={row.games ? row.games.length : "..."}
                                 onClick={row.games ? () => openDetectedGamesDialog(row.label, row.games!) : undefined}
                             />

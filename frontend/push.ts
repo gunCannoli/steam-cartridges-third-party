@@ -72,7 +72,9 @@ export function pushGame(appid: number, opts: { achievements?: boolean } = {}): 
             if (res?.new?.length) logger.info(`${data.copy.kind} reports ${res.new.length} new unlock(s) for ${appid}.`);
         }
         const nAch = Array.isArray((data.achievements as any)?.achievements) ? (data.achievements as any).achievements.length : 0;
-        logger.note(`[push] ${data.copy.kind} ${appid} reported: metadata=${data.metadata ? "yes" : "no"} media=${Array.isArray(data.media) ? data.media.length : 0} achievements=${nAch}`);
+        // 0.2.0: where the achievements came from and what Game Info carried (a tester saw "Exophase" on Xbox games)
+        const genres = Array.isArray((data.metadata as any)?.genres) ? (data.metadata as any).genres.length : 0;
+        logger.note(`[push] ${data.copy.kind} ${appid} reported: metadata=${data.metadata ? "yes" : "no"} media=${Array.isArray(data.media) ? data.media.length : 0} achievements=${nAch} ach-source=${data.achievements?.source ?? "none"} genres=${genres} fill=${setting("fillFromSources") !== false}`);
         pushedAt.set(appid, Date.now());
         return true;
     });

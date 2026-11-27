@@ -252,6 +252,8 @@ end
 
 --- Is an Xbox package's display name an identifier, not the game's name? Some publishers put one there
 --- ("worldoftanks_blitz" for World of Tanks Blitz, found 2026-10-04); Steam's store search cannot match it.
+local guard_logged = nil -- installed_games' "[sync] not-installed shortcuts" line, once per change
+
 local function identifier_title(title, pfn)
   if type(title) ~= "string" or title == "" then return true end
   if title:find("%s") then return false end
@@ -265,7 +267,10 @@ local NOISE_WORDS = { "demo", "trial", "beta", "playtest", "soundtrack", "ost", 
   "redist", "installer", "uninstaller", "launcher", "overlay", "server", "tool", "tools", "editor", "dlc" }
 local NOISE_TITLES = { ["ubisoftconnect"] = true, ["eaapp"] = true, ["ea"] = true, ["origin"] = true, ["battlenet"] = true,
   ["epicgameslauncher"] = true, ["xbox"] = true, ["gameinput"] = true, ["amazongames"] = true, ["gogalaxy"] = true,
-  ["rockstargameslauncher"] = true, ["itch"] = true, ["humblebundle"] = true, ["steam"] = true }
+  ["rockstargameslauncher"] = true, ["itch"] = true, ["humblebundle"] = true, ["steam"] = true,
+  -- 0.2.0 (8thhood 2026-11-27): Xbox apps the installed scan finds through their Xbox Live config
+  ["xboxinsiderhub"] = true, ["xboxapp"] = true, ["xboxgamebar"] = true, ["xboxconsolecompanion"] = true,
+  ["gamingservices"] = true, ["microsoftstore"] = true, ["xboxaccessories"] = true }
 function M.is_noise(title)
   local t = tostring(title or ""):lower()
   if t == "" then return false end
@@ -278,12 +283,27 @@ function M.is_noise(title)
   return false
 end
 
---- `list` with every entry marked `noise` when its title is not a game (mutates, returns it).
+--- `list` with every entry marked `noise` when its title is not a game (mutates, returns it). A mark a store set already
+--- (the Xbox catalog's ProductKind) is kept.
 function M.tag_noise(list)
   for _, g in ipairs(type(list) == "table" and list or {}) do
-    if type(g) == "table" then g.noise = M.is_noise(g.title) end
+    if type(g) == "table" then g.noise = g.noise == true or M.is_noise(g.title) end
   end
   return list
+end
+
+--- Xbox packages that are Windows or Xbox system apps, never games (lower case pfn prefixes).
+local XBOX_SYSTEM_PREFIXES = { "microsoft.xbox", "microsoft.gamingapp", "microsoft.gamingservices", "microsoft.windowsstore",
+  "microsoft.storepurchaseapp", "microsoft.windowsfeedbackhub" }
+--- Why an installed Xbox package is not a game ("catalog-app", "system-package"), or nil (pure). `known`: the catalog's
+--- remembered answer ({ isGame }), when it was asked.
+function M.xbox_noise_reason(pfn, known)
+  if type(known) == "table" and known.isGame == false then return "catalog-app" end
+  local p = tostring(pfn or ""):lower()
+  for _, prefix in ipairs(XBOX_SYSTEM_PREFIXES) do
+    if p:sub(1, #prefix) == prefix then return "system-package" end
+  end
+  return nil
 end
 
 --- Every installed game and whether the library already has a shortcut for it (Third-party settings, auto-add).
@@ -309,35 +329,43 @@ function M.installed_games(ctx)
   -- A shortcut that is no store copy, by its name (ADR-0070): a game with no matching copy counts as in the library when a
   -- shortcut carries its title (a shortcut the user made by hand, through a wrapper or a renamed exe).
   local by_title = {}
+  -- 0.2.0: a shortcut this plugin did not make (by hand, Playnite, another plugin) is never listed as uninstalled, so it
+  -- is never greyed out or removed; it still gets its achievements when it is recognised (ADR-0070, 8thhood 2026-11-27).
+  local left_alone = 0
 
   for _, e in ipairs(all_entries()) do
     local c = M.detect(e)
+    local name = e.appname or e.AppName or e.name
     if c then
       local key = (c.kind == "epic" and c.appName or c.pfn) or ""
       owned[key] = unsigned(e.appid)
     else
-      local name = e.appname or e.AppName or e.name
-      local n = M.norm_title(name)
-      if n ~= "" and not by_title[n] then by_title[n] = { appid = unsigned(e.appid), name = name } end
+      for _, n in ipairs({ M.norm_title(name), M.loose_title(name) }) do
+        if n ~= "" and not by_title[n] then by_title[n] = { appid = unsigned(e.appid), name = name } end
+      end
+      local mine = auto_added.is_made(unsigned(e.appid))
       local epic_app = epic_on and (epic_local().app_name_from_link(e.launch_options) or epic_local().app_name_from_link(e.exe)) or nil
       if epic_app and not installed_epic[epic_app] then
-        uninstalled.epic[#uninstalled.epic + 1] = {
-          key = epic_app,
-          appid = unsigned(e.appid),
-          title = e.appname or e.name or e.AppName or "",
-        }
+        if mine then
+          uninstalled.epic[#uninstalled.epic + 1] = { key = epic_app, appid = unsigned(e.appid), title = name or "" }
+        else
+          left_alone = left_alone + 1
+        end
       end
       -- also a not-installed shortcut's Store link (Tier 2, ADR-0107): it stays listed as uninstalled until installed
       local xbox_pfn = M._xbox_pfn_of(e)
       if xbox_pfn and not installed_xbox[xbox_pfn] then
-        uninstalled.xbox[#uninstalled.xbox + 1] = {
-          key = xbox_pfn,
-          appid = unsigned(e.appid),
-          title = e.appname or e.name or e.AppName or "",
-        }
+        if mine then
+          uninstalled.xbox[#uninstalled.xbox + 1] = { key = xbox_pfn, appid = unsigned(e.appid), title = name or "" }
+        else
+          left_alone = left_alone + 1
+        end
       end
     end
   end
+  local guard_line = string.format("[sync] not-installed shortcuts: ours epic=%d xbox=%d; not ours (left alone)=%d",
+    #uninstalled.epic, #uninstalled.xbox, left_alone)
+  if guard_line ~= guard_logged then guard_logged = guard_line; logger:info(guard_line) end
   -- The auto-add list forgets games that are gone, so a reinstall is added again (ADR-0070).
   local present = {}
   for k in pairs(installed_epic) do present["epic:" .. k] = true end
@@ -351,8 +379,10 @@ function M.installed_games(ctx)
   --- In the library: a copy of it, else a shortcut with its name (`as` = that shortcut's name).
   local function in_library(key, title)
     if owned[key] then return owned[key], nil end
-    local t = by_title[M.norm_title(title)]
-    if t and M.norm_title(title) ~= "" then return t.appid, t.name end
+    for _, n in ipairs({ M.norm_title(title), M.loose_title(title) }) do
+      local t = n ~= "" and by_title[n] or nil
+      if t then return t.appid, t.name end
+    end
     return nil, nil
   end
 
@@ -427,10 +457,14 @@ function M.installed_games(ctx)
     local known = store.lookup("xbox:" .. tostring(g.pfn)) or {}
     local title = known.title or g.title or g.pfn
     local inLib, as = in_library(g.pfn, title)
+    -- 0.2.0: Xbox Insider Hub and the like carry an Xbox Live config, so the scan finds them; the catalog's ProductKind
+    -- ("Application", not "Game") or a known system package says they are not games (tag_noise keeps this mark).
+    local why = M.xbox_noise_reason(g.pfn, known)
     out.xbox[#out.xbox + 1] = {
       key = g.pfn, title = title, inLibrary = inLib, inLibraryAs = as,
       autoAdded = auto_added.has("xbox", g.pfn),
       launch = xbox_local().launch_spec(g),
+      noise = why ~= nil or nil, noiseWhy = why,
     }
   end
   return out
@@ -529,13 +563,17 @@ function M.owned_xbox(_ctx)
   local have = {}
   for _, g in ipairs(games.xbox) do have[tostring(g.pfn):lower()] = true end
   local by_title = {}
+  local title_ids = {} -- 0.2.0: shortcuts that start an Xbox game another way (ms-xbl-<hex title id>://, Playnite, a script)
   for _, e in ipairs(all_entries()) do
     local pfn = xbox_pfn_of(e)
     if pfn then have[pfn:lower()] = true end
-    local n = M.norm_title(e.appname or e.AppName or e.name)
-    if n ~= "" then by_title[n] = true end
+    local name = e.appname or e.AppName or e.name
+    for _, n in ipairs({ M.norm_title(name), M.loose_title(name) }) do
+      if n ~= "" then by_title[n] = true end
+    end
+    for _, hex in ipairs(M.xbox_title_ids_in(tostring(e.exe or "") .. " " .. tostring(e.launch_options or ""))) do title_ids[hex] = true end
   end
-  local out, skipped = {}, { have = 0, invalid = 0, named = 0, lapsed = 0 }
+  local out, skipped = {}, { have = 0, invalid = 0, named = 0, lapsed = 0, linked = 0 }
   local pass, pass_field, played_field = 0, 0, 0
   for _, t in ipairs(titles) do
     if t.hasPassField then pass_field = pass_field + 1 end
@@ -546,15 +584,17 @@ function M.owned_xbox(_ctx)
     if have[tostring(t.pfn):lower()] then skipped.have = skipped.have + 1
     elseif not spec then skipped.invalid = skipped.invalid + 1
     elseif lapsed then skipped.lapsed = skipped.lapsed + 1
-    elseif t.name ~= "" and by_title[M.norm_title(t.name)] then skipped.named = skipped.named + 1
+    elseif t.name ~= "" and (by_title[M.norm_title(t.name)] or (M.loose_title(t.name) ~= "" and by_title[M.loose_title(t.name)])) then
+      skipped.named = skipped.named + 1
+    elseif title_ids[string.format("%x", tonumber(t.titleId) or -1)] then skipped.linked = skipped.linked + 1
     else
       out[#out + 1] = { key = t.pfn, title = t.name ~= "" and t.name or t.pfn, titleId = t.titleId, launch = spec,
         autoAdded = auto_added.has("xboxowned", t.pfn) or auto_added.has("xbox", t.pfn) }
     end
   end
   -- pass-field / played-field: how many titles carried titlehub's gamePass and lastTimePlayed (0 would mean the filter has nothing to read)
-  local line = string.format("[store:xbox] owned pc=%d game-pass=%d pass-field=%d played-field=%d offered=%d skipped (installed-or-in-library=%d, invalid=%d, named=%d, game-pass-not-played-in-%dd=%d)",
-    #titles, pass, pass_field, played_field, #out, skipped.have, skipped.invalid, skipped.named, GAME_PASS_DAYS, skipped.lapsed)
+  local line = string.format("[store:xbox] owned pc=%d game-pass=%d pass-field=%d played-field=%d offered=%d skipped (installed-or-in-library=%d, invalid=%d, named=%d, title-id-link=%d, game-pass-not-played-in-%dd=%d)",
+    #titles, pass, pass_field, played_field, #out, skipped.have, skipped.invalid, skipped.named, skipped.linked, GAME_PASS_DAYS, skipped.lapsed)
   if line ~= owned_logged then owned_logged = line; logger:info(line) end -- once per change, not once per minute
   return { games = out, signedIn = true }
 end
@@ -576,6 +616,41 @@ end
 --- "Jotunnslayer: Hordes of Hel" and "jotunnslayer - hordes of hel" are the same. Pure.
 function M.norm_title(title)
   return (tostring(title or ""):lower():gsub("[^%w]", ""))
+end
+
+--- The Xbox title ids (lower-case hex) a launch line names: `ms-xbl-<hex>://` (a game's own protocol) and
+--- `xboxliveapp-<decimal>` (pure). { "6d84e2f1", ... }.
+function M.xbox_title_ids_in(text)
+  local out = {}
+  local s = tostring(text or ""):lower()
+  for hex in s:gmatch("ms%-xbl%-(%x+)") do out[#out + 1] = hex end
+  for dec in s:gmatch("xboxliveapp%-(%d+)") do out[#out + 1] = string.format("%x", tonumber(dec)) end
+  return out
+end
+
+--- Edition and platform words a store adds to a title that a user's own shortcut usually leaves out (whole words, at the end).
+local LOOSE_TAILS = { "standard edition", "deluxe edition", "ultimate edition", "premium edition", "gold edition",
+  "complete edition", "definitive edition", "game of the year edition", "goty edition", "goty", "anniversary edition",
+  "enhanced edition", "windows 10 edition", "for windows 10", "for windows", "windows edition", "pc edition", "windows 10",
+  "windows", "pc", "edition" }
+--- 0.2.0: a looser key than norm_title for "the user already has this game" (never for telling two games apart): trademark
+--- signs, brackets and trailing edition or platform words go. "Forza Horizon 4: Standard Edition" and "Forza Horizon 4"
+--- are the same; "Gears 5" and "Gears of War" are not. Pure; "" when nothing is left.
+function M.loose_title(title)
+  local t = tostring(title or ""):lower():gsub("%b()", " "):gsub("%b[]", " "):gsub("[^%w]+", " ")
+  t = " " .. t .. " "
+  local changed = true
+  while changed do
+    changed = false
+    for _, tail in ipairs(LOOSE_TAILS) do
+      local cut = t:match("^(.-)%s+" .. tail:gsub(" ", "%%s+") .. "%s*$")
+      if cut and cut:match("%w") then
+        t, changed = cut .. " ", true
+        break
+      end
+    end
+  end
+  return (t:gsub("[^%w]", ""))
 end
 
 --- "<pid>" lines of the running-check's output -> true when one process was listed (pure).

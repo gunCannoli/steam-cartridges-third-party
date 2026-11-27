@@ -19,12 +19,21 @@ const reported = new Map<number, { kind: Kind; key: string; installed: boolean }
 let handlerOff: (() => void) | undefined;
 let warnedOld = false;
 
+/** The core's extension API is older than 1.3.0 (steam-cartridges before 0.7.4-beta): no install state. Pure. */
+export function coreTooOld(version: unknown): boolean {
+    const m = /^(\d+)\.(\d+)/.exec(String(version ?? ''));
+    if (!m) return false;
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    return major < 1 || (major === 1 && minor < 3);
+}
+
 const core = (): CoreInstallApi | undefined => {
     const api = (window as any).SteamCartridges as CoreInstallApi | undefined;
     if (!api?.reportInstallState || !api?.registerInstallHandler) {
         if (api && !warnedOld) {
             warnedOld = true;
-            logger.info(`[install-state] steam-cartridges ${api.version ?? "?"} cannot draw not-installed games (needs 1.3.0): uninstalled games keep their shortcut as before`);
+            logger.note(`[install-state] steam-cartridges api=${api.version ?? "?"} cannot draw not-installed games (needs 1.3.0): nothing is greyed out and owned games are not added`);
         }
         return undefined;
     }

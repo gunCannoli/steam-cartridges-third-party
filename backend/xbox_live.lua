@@ -39,6 +39,7 @@ M.deps = {
 }
 
 local session = nil -- { xsts, uhs, xuid, gamertag, until_ }
+local polls = 0 -- approval polls since the last device code (the sign-in log line counts them)
 local expired = false -- Microsoft refused the stored refresh token (the panel shows "Expired" until a new sign-in)
 
 function M._reset() session = nil end
@@ -84,7 +85,10 @@ function M.sign_in_start()
   local res = post(M.DEVICE_URL, form({ { "client_id", M.CLIENT_ID }, { "scope", M.SCOPE }, { "response_type", "device_code" } }),
     { source = "xbox-live", headers = FORM, timeout = 20 })
   local body = decode(res)
+  logger:info(string.format("[store:xbox] sign-in step=device-code ok=%s status=%s", tostring(body ~= nil and body.device_code ~= nil),
+    tostring(res and res.status or "none")))
   if not body or not body.device_code then return { error = "Could not reach Microsoft's sign-in." } end
+  polls = 0
   return {
     user_code = tostring(body.user_code or ""),
     verification_uri = tostring(body.verification_uri or "https://www.microsoft.com/link"),
@@ -94,9 +98,22 @@ function M.sign_in_start()
   }
 end
 
+--- What an XSTS XErr code means (pure; Xbox Live's documented refusals).
+local XERR = {
+  [2148916233] = "no Xbox profile on this Microsoft account",
+  [2148916235] = "Xbox Live is not available in this account's country",
+  [2148916236] = "the account needs adult verification (South Korea)",
+  [2148916237] = "the account needs adult verification (South Korea)",
+  [2148916238] = "a child account: an adult must add it to a Microsoft family",
+}
+function M.xerr_meaning(code)
+  return XERR[tonumber(code) or -1] or "unknown"
+end
+
 --- The XBL and XSTS tokens for a Microsoft access token: a session, or nil and an error.
 local function token_chain(access_token)
   local xbl
+  local tried = {}
   for _, prefix in ipairs({ "", "d=", "t=" }) do
     local res = post(M.XBL_URL, json.encode({
       RelyingParty = "http://auth.xboxlive.com",
@@ -104,11 +121,13 @@ local function token_chain(access_token)
       Properties = { AuthMethod = "RPS", SiteName = "user.auth.xboxlive.com", RpsTicket = prefix .. access_token },
     }), { source = "xbox-live", headers = JSON_HEADERS, timeout = 20 })
     local body = res and tonumber(res.status) == 200 and decode(res)
+    tried[#tried + 1] = (prefix == "" and "none" or prefix) .. ":" .. tostring(res and res.status or "none")
     if body and body.Token then
       xbl = body.Token
       break
     end
   end
+  logger:info(string.format("[store:xbox] sign-in step=xbl-token ok=%s tried=%s", tostring(xbl ~= nil), table.concat(tried, ",")))
   if not xbl then return nil, "Xbox Live sign-in failed." end
   local res = post(M.XSTS_URL, json.encode({
     RelyingParty = "http://xboxlive.com",
@@ -118,8 +137,13 @@ local function token_chain(access_token)
   local body = res and tonumber(res.status) == 200 and decode(res)
   if not body or not body.Token then
     -- 401 with XErr: no Xbox profile on this Microsoft account, or a child account without consent.
-    return nil, "This Microsoft account has no Xbox profile, or Xbox Live refused it."
+    local refused = res and decode(res) or nil
+    local xerr = type(refused) == "table" and tonumber(refused.XErr) or nil
+    logger:info(string.format("[store:xbox] sign-in step=xsts-token ok=false status=%s xerr=%s (%s)", tostring(res and res.status or "none"),
+      tostring(xerr or "none"), M.xerr_meaning(xerr)))
+    return nil, "This Microsoft account has no Xbox profile, or Xbox Live refused it" .. (xerr and (" (XErr " .. xerr .. ")") or "") .. "."
   end
+  logger:info("[store:xbox] sign-in step=xsts-token ok=true")
   local xui = type(body.DisplayClaims) == "table" and type(body.DisplayClaims.xui) == "table" and body.DisplayClaims.xui[1] or {}
   if not xui.uhs or not xui.xid then return nil, "Xbox Live answered without a player." end
   return {
@@ -136,25 +160,37 @@ end
 --- the account: { ok = true, gamertag }. { error } when the code expired or was declined.
 function M.sign_in_poll(device_code)
   if type(device_code) ~= "string" or device_code == "" then return { error = "No sign-in in progress." } end
+  -- 400 authorization_pending is Microsoft's normal "not yet" while the user types the code: expected, not a failure
   local res = post(M.TOKEN_URL, form({
     { "client_id", M.CLIENT_ID },
     { "grant_type", "urn:ietf:params:oauth:grant-type:device_code" },
     { "device_code", device_code },
-  }), { source = "xbox-live", headers = FORM, timeout = 20 })
+  }), { source = "xbox-live", headers = FORM, timeout = 20, expected = { [400] = true } })
+  polls = (polls or 0) + 1
   local body = decode(res)
-  if not body then return { pending = true } end
+  if not body then
+    if polls == 1 or polls % 20 == 0 then
+      logger:info(string.format("[store:xbox] sign-in step=approval poll=%d answer=unreadable status=%s", polls, tostring(res and res.status or "none")))
+    end
+    return { pending = true }
+  end
   if body.error then
     if body.error == "authorization_pending" or body.error == "slow_down" then return { pending = true } end
+    logger:info(string.format("[store:xbox] sign-in step=approval ok=false polls=%d error=%s", polls, tostring(body.error):sub(1, 40)))
     if body.error == "expired_token" then return { error = "The code expired. Start again." } end
     if body.error == "authorization_declined" then return { error = "The sign-in was declined." } end
     return { error = "Sign-in failed (" .. tostring(body.error) .. ")." }
   end
   if not body.access_token then return { pending = true } end
+  logger:info(string.format("[store:xbox] sign-in step=approval ok=true polls=%d refresh-token=%s", polls, tostring(type(body.refresh_token) == "string")))
   local s, err = token_chain(body.access_token)
-  if not s then return { error = err } end
+  if not s then
+    logger:info("[store:xbox] sign-in ok=false step=token-chain")
+    return { error = err }
+  end
   session, expired = s, false
   save_account({ xbox_refresh_token = body.refresh_token or "", xbox_xuid = s.xuid, xbox_gamertag = s.gamertag })
-  logger:info("Xbox account signed in.")
+  logger:info(string.format("Xbox account signed in. [store:xbox] sign-in ok=true gamertag=%s", tostring(s.gamertag ~= "")))
   return { ok = true, gamertag = s.gamertag }
 end
 
@@ -194,6 +230,7 @@ local function ensure_session()
   local s, err = token_chain(body.access_token)
   if not s then return nil, err end
   session, expired = s, false
+  logger:info("[store:xbox] session refresh ok=true rotated=" .. tostring(body.refresh_token ~= nil and body.refresh_token ~= a.refresh_token))
   -- Microsoft rotates the refresh token: keep the new one.
   if body.refresh_token and body.refresh_token ~= a.refresh_token then
     save_account({ xbox_refresh_token = body.refresh_token, xbox_xuid = s.xuid, xbox_gamertag = s.gamertag })

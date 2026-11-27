@@ -115,18 +115,21 @@ export function StatRow({
     label,
     value,
     warn,
+    description,
     onClick,
 }: {
     label: string;
     value: number | string;
     warn?: boolean;
+    /** Where the count comes from (0.2.0: "reads the itch app's library on this PC"). */
+    description?: string;
     onClick?: () => void;
 }) {
     const [hover, setHover] = useState(false);
     const num = typeof value === "number" ? value : 0;
     return (
         <ItemRow>
-            <Field label={label}>
+            <Field label={label} description={description}>
                 <span
                     role={onClick ? "button" : undefined}
                     onClick={onClick}

@@ -16,7 +16,7 @@ import { backend, type InstalledStoreGame } from "./backend";
 import { logger } from "./logger";
 import { pushGame, PROVIDER_ID } from "./push";
 import { canGrey, forgetReported, reportAdded, reportStates } from "./install-state";
-import { setting, storesOn } from "./settings/current";
+import { setSetting, setting, storesOn } from "./settings/current";
 import { MORE_STORES, MORE_STORE_IDS } from "./settings/defaults";
 
 export const STORE_COLLECTIONS = { epic: "Epic Games", xbox: "Xbox", rockstar: "Rockstar Games", ...MORE_STORES } as const;
@@ -46,20 +46,47 @@ function collectionStoreReady(store: any): boolean {
     }
 }
 
-async function addToCollection(appid: number, name: string): Promise<boolean> {
+/** The name of the collection this plugin files a store's games in when the user already has one with the store's name. */
+export function ownCollectionName(storeName: string): string {
+    return `${storeName} (Third Party)`;
+}
+
+/**
+ * 0.2.0: the collection this plugin made for a store, by the id it recorded (`ownCollections`). A collection the user made,
+ * even one named exactly "Xbox", is never filled (8thhood 2026-11-27: auto-add filled their curated "Xbox" collection).
+ * With no recorded one, the store's name is used when free, else "<store> (Third Party)"; the new collection's id is kept.
+ */
+async function addToCollection(appid: number, kind: Kind): Promise<boolean> {
     const store = (window as any).collectionStore;
+    const name = STORE_COLLECTIONS[kind];
     if (!name || !collectionStoreReady(store)) return false;
     const overview = (window as any).appStore?.GetAppOverviewByAppID?.(appid);
     if (!overview) return false;
-    let collection = (Array.isArray(store.userCollections) ? store.userCollections : []).find((c: any) => c?.displayName === name);
-    if (!collection && typeof store.NewUnsavedCollection === "function") {
-        collection = store.NewUnsavedCollection(name, undefined, []);
-        await collection?.Save?.();
+    const all: any[] = Array.isArray(store.userCollections) ? store.userCollections : [];
+    const own = { ...(setting("ownCollections") ?? {}) } as Record<string, string>;
+    let collection = own[kind] ? all.find((c) => c?.id === own[kind]) : undefined;
+    let created = false;
+    const userHasName = all.some((c) => c?.displayName === name && c?.id !== own[kind]);
+    if (!collection) {
+        const pick = userHasName ? ownCollectionName(name) : name;
+        // a "<store> (Third Party)" collection is ours by its name (no user names one so); the plain name only when free
+        collection = userHasName ? all.find((c) => c?.displayName === pick) : undefined;
+        if (!collection && typeof store.NewUnsavedCollection === "function") {
+            collection = store.NewUnsavedCollection(pick, undefined, []);
+            await collection?.Save?.();
+            created = true;
+            if (!collection?.id) collection = (Array.isArray(store.userCollections) ? store.userCollections : []).find((c: any) => c?.displayName === pick);
+        }
+        if (collection?.id) {
+            own[kind] = String(collection.id);
+            await setSetting("ownCollections", own).catch(() => undefined);
+        }
     }
     const target = collection?.AsDragDropCollection?.();
-    if (typeof target?.AddApps !== "function") return false;
-    target.AddApps([overview]);
-    return true;
+    const ok = typeof target?.AddApps === "function";
+    if (ok) target.AddApps([overview]);
+    logger.note(`[sync] collection store=${kind} filed=${ok} own-recorded=${Boolean(own[kind])} created=${created} user-collection-with-store-name=${userHasName}${userHasName ? " (left alone)" : ""}`);
+    return ok;
 }
 
 async function overviewReady(appid: number, tries = 20): Promise<boolean> {
@@ -75,41 +102,78 @@ export function normTitle(title: unknown): string {
     return String(title ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+const LOOSE_TAILS = ["standard edition", "deluxe edition", "ultimate edition", "premium edition", "gold edition", "complete edition",
+    "definitive edition", "game of the year edition", "goty edition", "goty", "anniversary edition", "enhanced edition",
+    "windows 10 edition", "for windows 10", "for windows", "windows edition", "pc edition", "windows 10", "windows", "pc", "edition"];
+/** store_service.loose_title: the "user already has this game" key (edition and platform words, brackets and signs go). Pure. */
+export function looseTitle(title: unknown): string {
+    let t = ` ${String(title ?? "").toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/[^a-z0-9]+/g, " ")} `;
+    for (let changed = true; changed; ) {
+        changed = false;
+        for (const tail of LOOSE_TAILS) {
+            const m = new RegExp(`^(.*?)\\s+${tail.replace(/ /g, "\\s+")}\\s*$`).exec(t);
+            if (m?.[1] && /[a-z0-9]/.test(m[1])) {
+                t = `${m[1]} `;
+                changed = true;
+                break;
+            }
+        }
+    }
+    return t.replace(/[^a-z0-9]/g, "");
+}
+
+/** Does `title` name the same game as `other`, strictly or loosely? Pure. */
+export function sameGame(title: unknown, other: unknown): boolean {
+    const a = normTitle(title);
+    if (a && a === normTitle(other)) return true;
+    const b = looseTitle(title);
+    return b !== "" && b === looseTitle(other);
+}
+
 /** A game of the player's own Steam library (not a shortcut) with this title, or undefined. */
 function steamGameNamed(title: string): number | undefined {
-    const want = normTitle(title);
-    if (!want) return undefined;
+    if (!normTitle(title)) return undefined;
     const all = ((window as any).appStore?.allApps ?? []) as { appid: number; app_type?: number; display_name?: string }[];
-    return all.find((a) => a && a.app_type === 1 && a.appid > 0 && a.appid < 0x80000000 && normTitle(a.display_name) === want)?.appid;
+    return all.find((a) => a && a.app_type === 1 && a.appid > 0 && a.appid < 0x80000000 && sameGame(title, a.display_name))?.appid;
 }
 
 /** A shortcut in the live library with this title (one added since the backend last looked), or undefined. */
 function liveShortcutNamed(title: string): number | undefined {
-    const want = normTitle(title);
-    if (!want) return undefined;
+    if (!normTitle(title)) return undefined;
     const all = ((window as any).appStore?.allApps ?? []) as { appid: number; app_type?: number; display_name?: string }[];
-    return all.find((a) => a?.app_type === 1073741824 && normTitle(a.display_name) === want)?.appid;
+    return all.find((a) => a?.app_type === 1073741824 && sameGame(title, a.display_name))?.appid;
+}
+
+/** Why the runs skipped games (counts only; one log line when they change). */
+const skips: Record<string, number> = {};
+let skipsLogged = "";
+function skip(reason: string): void {
+    skips[reason] = (skips[reason] ?? 0) + 1;
 }
 
 async function addShortcut(kind: Kind, game: InstalledStoreGame & { key?: string; launch?: { exe: string; start_dir: string; launch_options: string } }, owned = false): Promise<boolean> {
     const apps = steamApps();
     if (typeof apps?.AddShortcut !== "function" || !game.launch) return false;
-    if (setting("skipOnSteam") === true) {
+    // An owned game that is not installed is never added when the player has it on Steam already (0.2.0: the user's own
+    // library is not doubled); an installed one follows "Skip games already on Steam".
+    if (owned || setting("skipOnSteam") === true) {
         const onSteam = steamGameNamed(game.title);
         if (onSteam !== undefined) {
             logger.info(`Auto-add: ${kind} game ${game.key} is already on Steam (${onSteam}); nothing added.`);
+            skip(owned ? "owned-on-steam" : "installed-on-steam");
             return false;
         }
     }
     const already = liveShortcutNamed(game.title);
     if (already !== undefined) {
         logger.info(`Auto-add: ${kind} game ${game.key} already has a shortcut named "${game.title}" (${already}); nothing added.`);
+        skip("shortcut-with-its-name");
         return false;
     }
     try {
         const appid = await apps.AddShortcut(game.title, game.launch.exe, game.launch.start_dir, game.launch.launch_options);
         if (typeof appid !== "number") {
-            logger.warn(`Auto-add: ${kind} game ${game.key} was not added: AddShortcut answered ${JSON.stringify(appid)}`);
+            logger.warn(`[sync] add store=${kind} ok=false step=AddShortcut answer=${typeof appid}`);
             return false;
         }
         void backend.storeAutoAdded(owned ? "xboxowned" : kind, String(game.key ?? ""), appid >>> 0, game.title).catch(() => undefined);
@@ -121,7 +185,7 @@ async function addShortcut(kind: Kind, game: InstalledStoreGame & { key?: string
         if (await overviewReady(appid)) {
             for (let i = 0; i < COLLECTION_TRIES && !filed; i++) {
                 try {
-                    filed = await addToCollection(appid, STORE_COLLECTIONS[kind]);
+                    filed = await addToCollection(appid, kind);
                 } catch (err) {
                     logger.warn("Auto-add: collection failed:", err);
                     break;
@@ -129,14 +193,15 @@ async function addShortcut(kind: Kind, game: InstalledStoreGame & { key?: string
                 if (!filed) await new Promise((r) => setTimeout(r, 1000));
             }
         }
-        logger.info(`Auto-add: ${kind} game ${game.key} is shortcut ${appid}${owned ? " (owned, not installed)" : ""}${filed ? ` in "${STORE_COLLECTIONS[kind]}"` : " (not filed in a collection)"}.`);
+        logger.info(`Auto-add: ${kind} game ${game.key} is shortcut ${appid}${owned ? " (owned, not installed)" : ""}${filed ? " (filed)" : " (not filed in a collection)"}.`);
+        logger.note(`[sync] add store=${kind} appid=${appid >>> 0} ok=true owned=${owned} filed=${filed}`);
         void pushGame(appid >>> 0);
         // Steam writes shortcuts.vdf a moment after AddShortcut: the first push may find no shortcut yet, so ask once more
         setTimeout(() => void pushGame(appid >>> 0), 8000);
         added?.(appid >>> 0, kind);
         return true;
     } catch (err) {
-        logger.warn(`Auto-add: ${kind} game ${game.key} was not added:`, err);
+        logger.warn(`[sync] add store=${kind} ok=false step=AddShortcut:`, err);
         return false;
     }
 }
@@ -150,14 +215,16 @@ async function removeUninstalledShortcut(kind: Kind, appid: number): Promise<boo
     const id = appid >>> 0;
     const apps = steamApps();
     if (!id || typeof apps?.RemoveShortcut !== "function") return false;
+    // the backend lists only shortcuts this plugin made (auto_added_store.is_made): a user's own shortcut never gets here
     try {
         apps.RemoveShortcut(id);
         forgetReported(id);
-        await (window as any).SteamCartridges?.forgetGame?.(id, { providerId: PROVIDER_ID }).catch?.(() => undefined);
-        logger.info(`[sync] removed uninstalled ${kind} shortcut ${id}`);
+        void backend.storeShortcutRemoved(id).catch(() => undefined);
+        await (window as any).SteamCartridges?.forgetGame?.(id, { providerId: PROVIDER_ID })?.catch?.(() => undefined);
+        logger.note(`[sync] removed store=${kind} appid=${id} ok=true reason=not-installed made-by-this-plugin=true`);
         return true;
     } catch (err) {
-        logger.warn(`[sync] could not remove uninstalled ${kind} shortcut ${id}:`, err);
+        logger.warn(`[sync] removed store=${kind} appid=${id} ok=false:`, err);
         return false;
     }
 }
@@ -176,8 +243,12 @@ async function runOnce(): Promise<number> {
     // Off (default): uninstalled games stay greyed out (ADR-0107) and owned Xbox games are added greyed out.
     // On (`installedOnly`): only installed games are managed/added; owned-not-installed games are ignored and
     // uninstalled store shortcuts are dropped from the library.
-    const grey = !onlyInstalled && canGrey();
-    const owned = stores.xbox && auto && !onlyInstalled;
+    const greyable = canGrey();
+    const grey = !onlyInstalled && greyable;
+    // 0.2.0: owned games that are not installed only where the core draws them not installed (API 1.3.0); on an older core
+    // they came in as plain shortcuts that looked installed (8thhood, steam-cartridges 0.7.3, 2026-11-27)
+    const owned = stores.xbox && auto && !onlyInstalled && greyable;
+    if (stores.xbox && auto && !onlyInstalled && !greyable) skip("owned-xbox-core-too-old");
     const anyStore = ALL_KINDS.some((k) => stores[k]);
     const noNoise = setting("hideNoise") !== false;
     if (!ALL_KINDS.some((k) => want[k]) && !((grey || onlyInstalled) && anyStore) && !owned) return 0;
@@ -192,7 +263,11 @@ async function runOnce(): Promise<number> {
         for (const game of Array.isArray((res as any)[kind]) ? ((res as any)[kind] as any[]) : []) {
             const id = `add:${kind}:${game.key ?? game.id}`;
             // Added once before: the user may have deleted it on purpose (ADR-0070).
-            if (game.inLibrary || game.autoAdded || !game.launch || requested.has(id) || (noNoise && game.noise === true)) continue;
+            if (game.inLibrary) { skip("in-library"); continue; }
+            if (game.autoAdded) { skip("added-before"); continue; }
+            if (!game.launch) { skip("no-launch-spec"); continue; }
+            if (noNoise && game.noise === true) { skip(`noise${game.noiseWhy ? `-${game.noiseWhy}` : ""}`); continue; }
+            if (requested.has(id)) continue;
             requested.add(id);
             await addShortcut(kind, game);
             n++;
@@ -224,6 +299,11 @@ async function runOnce(): Promise<number> {
     if (n > 0 || removed > 0 || !ranOnce) {
         logger.note(`[sync] auto-add run: added=${n} removed=${removed} installed-only=${onlyInstalled} grey=${grey} owned-xbox=${owned} stores=${ALL_KINDS.filter((k) => stores[k]).join(",")}`);
     }
+    const why = Object.keys(skips).sort().map((k) => `${k}=${skips[k]}`).join(" ");
+    if (why && why !== skipsLogged) {
+        skipsLogged = why;
+        logger.note(`[sync] skipped so far this session: ${why}`);
+    }
     ranOnce = true;
     return n;
 }
@@ -238,7 +318,10 @@ async function addOwnedXbox(noNoise: boolean): Promise<number> {
     let n = 0;
     for (const game of Array.isArray(res.games) ? res.games : []) {
         const id = `owned:xbox:${game.key}`;
-        if (game.autoAdded || !game.launch || requested.has(id) || (noNoise && (game as { noise?: boolean }).noise === true)) continue;
+        if (game.autoAdded) { skip("owned-added-before"); continue; }
+        if (!game.launch) { skip("owned-no-launch-spec"); continue; }
+        if (noNoise && (game as { noise?: boolean }).noise === true) { skip("owned-noise"); continue; }
+        if (requested.has(id)) continue;
         requested.add(id);
         if (await addShortcut("xbox", game, true)) n++;
     }

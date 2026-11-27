@@ -5,6 +5,50 @@ All notable changes to **Steam Cartridges: Third Party**. Format follows
 
 ## [Unreleased]
 
+## [0.2.0-beta] - 2026-11-27
+
+Fixes from the first testers' reports. Still requires Steam Cartridges 0.7.4-beta or newer.
+
+### Changed
+
+- **Games you already have are left alone.** "Installed games only" removes, and greying out marks, only shortcuts this
+  plugin made. A shortcut you made yourself, or through another tool (Playnite, a script, a different launcher link), is
+  never removed or greyed out; it still gets its achievements when it is recognised.
+- **Your own collections are left alone.** New shortcuts go into a collection this plugin made. If you already have a
+  collection named after the store (for example "Xbox"), the plugin uses "Xbox (Third Party)" instead.
+- **Owned Xbox games you never installed** are only added when Steam Cartridges can show them greyed out (0.7.4-beta or
+  newer), and never when the game is already in your Steam library or you already have a shortcut for it. A shortcut
+  counts as the game even when its name has no edition or platform words ("Forza Horizon 4" covers "Forza Horizon 4:
+  Standard Edition"), or when it starts the game through its own `ms-xbl-` link.
+- **Settings panel:** account buttons show "Checking..." while they are read, instead of "Sign in" for a moment, and
+  remember the last answer between openings. Each Detected Games row says where its games come from. Exophase is
+  described as achievements only: it never adds games.
+
+### Fixed
+
+- **Steam Cartridges' settings page crashed** ("An error occurred while rendering this content", `e.render is not a
+  function`) on Steam Cartridges 0.7.3 and older. That page now shows a pointer to this plugin's settings, plus a note
+  to update Steam Cartridges.
+- **Ubisoft sign-in failed with "HTTP 200"** on accounts with 2-step verification. The dialog now asks for the code.
+  If Ubisoft Connect is not installed on the PC, the dialog and the account row now say so (achievements need a game
+  installed through it).
+- **Xbox Insider Hub** and other Xbox apps were added as games with "Hide demos and software" on.
+- The Xbox sign-in's normal "waiting for you" answers are no longer logged as failed network calls.
+
+### Added
+
+- **More in the log file**, so the next report shows where things stop:
+  - every sign-in step (Xbox, GOG, Ubisoft, Exophase) with its status and reason code;
+  - what each sign-in dialog showed;
+  - how long opening the settings took, and what it found;
+  - each shortcut added or removed, by appid;
+  - why games were skipped (counts);
+  - which collection was used;
+  - the Steam Cartridges version and whether it is supported;
+  - where each game's achievements came from.
+
+  Still no passwords, tokens, account ids, names or folder paths.
+
 ## [0.1.0-beta] - 2026-11-27
 
 The first public build. Requires Steam Cartridges 0.7.4-beta or newer. Windows only for now.
@@ -33,5 +77,6 @@ The first public build. Requires Steam Cartridges 0.7.4-beta or newer. Windows o
   the plugin's own code and settings-panel crashes are written there too. No passwords, tokens, account ids, user names or
   folder paths.
 
-[Unreleased]: https://github.com/gunCannoli/steam-cartridges-third-party/compare/v0.1.0-beta...HEAD
+[Unreleased]: https://github.com/gunCannoli/steam-cartridges-third-party/compare/v0.2.0-beta...HEAD
+[0.2.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.2.0-beta
 [0.1.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.1.0-beta

@@ -52,13 +52,24 @@ RPC.StoreAutoAdded = method("StoreAutoAdded", function(data)
   return { ok = require("auto_added_store").record(data.kind, data.key, data.appid, data.title) }
 end)
 
+--- { appid }: the plugin removed a shortcut it made ("Installed games only"): it leaves the made-by-this-plugin list.
+RPC.StoreShortcutRemoved = method("StoreShortcutRemoved", function(data)
+  return { ok = require("auto_added_store").forget_made(tonumber(data.appid)) }
+end)
+
 RPC.StoreAccounts = method("StoreAccounts", function(_)
   local epic_seen = copies.lookup("epic:account") or {}
   return {
     epic = { found = epic_local.account_id() ~= nil, private = epic_seen.private == true },
     xbox = xbox_live.status(),
     gog = require("gog_web").status(),
-    ubisoft = require("ubisoft_web").status(),
+    ubisoft = (function()
+      local st = require("ubisoft_web").status()
+      -- 0.2.0: whether Ubisoft Connect is on this PC (achievements come only for games installed through it)
+      local ok, av = pcall(function() return require("store_more_local").adapters.ubisoft.available() end)
+      st.launcher = ok and type(av) == "table" and av.launcher == true
+      return st
+    end)(),
     exophase = require("exophase_web").status(),
   }
 end)

@@ -47,6 +47,10 @@ export interface InstalledStoreGame {
   autoAdded?: boolean;
   /** How a shortcut for it is set up; absent when it cannot be (no Epic launcher found). */
   launch?: { exe: string; start_dir: string; launch_options: string };
+  /** Not a game (demo, tool, launcher, an Xbox app such as Xbox Insider Hub): "Hide demos and software" skips it. */
+  noise?: boolean;
+  /** Why the backend marked it (Xbox: "catalog-app", "system-package"). */
+  noiseWhy?: string;
 }
 
 /** What the push sends to steam-cartridges for one copy (backend store_service.game_data, ADR-0067). */
@@ -59,13 +63,13 @@ export interface StoreGameData {
 }
 
 export const backend = {
-  storeAccounts: () => callBackend<{ epic: { found: boolean; private: boolean }; xbox: { signed_in: boolean; expired?: boolean; gamertag?: string }; gog?: { signed_in: boolean; expired?: boolean }; ubisoft?: { signed_in: boolean; expired?: boolean }; exophase?: { configured: boolean; username?: string; services?: string[] } }>("StoreAccounts"),
+  storeAccounts: () => callBackend<{ epic: { found: boolean; private: boolean }; xbox: { signed_in: boolean; expired?: boolean; gamertag?: string }; gog?: { signed_in: boolean; expired?: boolean }; ubisoft?: { signed_in: boolean; expired?: boolean; launcher?: boolean }; exophase?: { configured: boolean; username?: string; services?: string[] } }>("StoreAccounts"),
   /** Phase 11: GOG's and Ubisoft's sign-ins, and their achievements. The Ubisoft password is passed on once, never kept. */
   gogSignInUrl: () => callBackend<{ url: string }>("GogSignInUrl"),
   gogSignInFinish: (url: string) => callBackend<{ ok: boolean; error?: string }>("GogSignInFinish", { url }),
   gogSignOut: () => callBackend<{ ok: boolean }>("GogSignOut"),
-  ubisoftSignIn: (email: string, password: string) => callBackend<{ ok?: boolean; two_factor?: boolean; ticket?: string; error?: string }>("UbisoftSignIn", { email, password }),
-  ubisoftSignIn2fa: (ticket: string, code: string) => callBackend<{ ok?: boolean; error?: string }>("UbisoftSignIn2fa", { ticket, code }),
+  ubisoftSignIn: (email: string, password: string) => callBackend<{ ok?: boolean; two_factor?: boolean; ticket?: string; error?: string; reason?: string; launcher?: boolean }>("UbisoftSignIn", { email, password }),
+  ubisoftSignIn2fa: (ticket: string, code: string) => callBackend<{ ok?: boolean; error?: string; reason?: string; launcher?: boolean }>("UbisoftSignIn2fa", { ticket, code }),
   ubisoftSignOut: () => callBackend<{ ok: boolean }>("UbisoftSignOut"),
   storeUbisoftAchievements: (appid: number) => callBackend<{ set?: unknown; reason?: string }>("StoreUbisoftAchievements", { appid }),
   /** Exophase public profile: achievements for EA & Battle.net, and fallback for Xbox, Epic, GOG & Ubisoft. */
@@ -109,6 +113,8 @@ export const backend = {
   storeEpicPrelaunch: (appid: number, heldAt: number) => callBackend<{ epic?: boolean; closed?: boolean; reason?: string }>("StoreEpicPrelaunch", { appid, heldAt }),
   storeEpicReap: (appid: number, act: "start" | "tick" | "stop") => callBackend<{ active?: boolean; phase?: string; reason?: string }>("StoreEpicReap", { appid, act }),
   storeAutoAdded: (kind: string, key: string, appid: number, title: string) => callBackend<{ ok: boolean }>("StoreAutoAdded", { kind, key, appid, title }),
+  /** The plugin removed a shortcut it made: it leaves the made-by-this-plugin list (auto_added_store.forget_made). */
+  storeShortcutRemoved: (appid: number) => callBackend<{ ok: boolean }>("StoreShortcutRemoved", { appid }),
   /** ADR-0107: Install for a not-installed store game opens the store's page. */
   storeInstallAction: (appid: number) => callBackend<{ ok: boolean; via: string; kind?: string }>("StoreInstallAction", { appid }),
   /** Tier 2: the Xbox PC games the player owns, not installed and not in the library yet. */

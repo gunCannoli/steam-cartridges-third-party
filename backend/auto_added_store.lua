@@ -1,9 +1,11 @@
 --- The games auto-add made a shortcut for (ADR-0070): <data dir>/auto_added.json. The store stores; store_service.lua
 --- decides. No network here.
 ---
---- { version = 1, games = { ["epic:<AppName>" | "xbox:<PFN>"] = { appid, title, at } } }. A game in this list is never
---- auto-added again, so a shortcut the user deleted stays deleted; the entry is dropped when the game is no longer
---- installed, so uninstalling and reinstalling counts as new (it is added again).
+--- { version = 1, games = { ["epic:<AppName>" | "xbox:<PFN>"] = { appid, title, at } }, made = { ["<appid>"] = kind } }.
+--- A game in `games` is never auto-added again, so a shortcut the user deleted stays deleted; the entry is dropped when the
+--- game is no longer installed, so uninstalling and reinstalling counts as new (it is added again).
+--- `made` (0.2.0) is every shortcut this plugin created, never pruned while it exists: the only shortcuts the plugin may
+--- grey out or remove. A shortcut the user made by hand, or through another tool, is never in it and is never touched.
 
 local json     = require("json")
 local utils    = require("utils")
@@ -19,12 +21,24 @@ local function path() return M._path or data_dir.file(FILE) end
 
 local function load()
   if state then return state end
-  state = { version = 1, games = {} }
+  state = { version = 1, games = {}, made = {} }
   local text = utils.read_file(path())
-  if text and #text > 0 then
+  if text and #text > 0 and text:find("^%s*{") then
     local ok, data = pcall(json.decode, text)
     if ok and type(data) == "table" and type(data.games) == "table" then state.games = data.games end
+    if ok and type(data) == "table" and type(data.made) == "table" then state.made = data.made end
   end
+  -- 0.1.0 kept no `made` list: every shortcut still on the auto-add list was made by this plugin (seeded once)
+  local seeded = false
+  for k, v in pairs(state.games) do
+    local kind = tostring(k):match("^(%a+):")
+    local id = type(v) == "table" and tonumber(v.appid)
+    if kind and id and state.made[tostring(math.floor(id))] == nil then
+      state.made[tostring(math.floor(id))] = kind
+      seeded = true
+    end
+  end
+  if seeded then pcall(function() M._save() end) end
   return state
 end
 
@@ -38,6 +52,8 @@ local function save()
     pcall(os.remove, tmp)
   end
 end
+
+M._save = save
 
 local function key(kind, id) return tostring(kind) .. ":" .. tostring(id) end
 
@@ -54,6 +70,23 @@ local KINDS = { epic = true, xbox = true, xboxowned = true, rockstar = true,
 function M.record(kind, id, appid, title)
   if type(id) ~= "string" or id == "" or not KINDS[kind] then return false end
   load().games[key(kind, id)] = { appid = tonumber(appid), title = title, at = os.time() }
+  local n = tonumber(appid)
+  if n then load().made[tostring(math.floor(n))] = kind end
+  save()
+  return true
+end
+
+--- Did this plugin create the shortcut with this appid (unsigned)? The only ones it may grey out or remove.
+function M.is_made(appid)
+  local n = tonumber(appid)
+  return n ~= nil and load().made[tostring(math.floor(n))] ~= nil
+end
+
+--- The shortcut is gone (removed by the plugin): drop it from `made`.
+function M.forget_made(appid)
+  local n = tonumber(appid)
+  if not n or load().made[tostring(math.floor(n))] == nil then return false end
+  load().made[tostring(math.floor(n))] = nil
   save()
   return true
 end

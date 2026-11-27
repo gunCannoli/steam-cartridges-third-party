@@ -19,6 +19,8 @@ launchers into Steam: installed games, their Game Info and artwork, and achievem
   - **EA app and Battle.net**, and a fallback for the others: a public [Exophase](https://www.exophase.com) profile name.
     No password, nothing expires.
 - **Uninstalled games stay greyed out** (optional), and **Install** opens the store's page.
+- **Your own shortcuts and collections are left alone:** only shortcuts this plugin added are greyed out or removed, and
+  new games go into a collection it made ("Xbox (Third Party)" when you already have an "Xbox" collection).
 
 Epic Games is off use plugin [steam-epic-games](https://github.com/k0d13/steam-epic-games)
 
@@ -47,6 +49,8 @@ Send the log file:
 ```
 
 On Windows that is usually `C:\Program Files (x86)\Steam\millennium\config\steam-cartridges-third-party\`.
+Send that file, `steam-cartridges-third-party.log`. Millennium keeps a second file, `steam-cartridges-third-party_log.log`,
+in its own logs folder; that one holds less.
 Send the **whole file**, not only the end: each Steam start opens with a `new Steam session` line followed by your
 plugin, Millennium and Steam versions and what each store found, and that part matters most.
 

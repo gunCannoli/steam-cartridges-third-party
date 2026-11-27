@@ -112,25 +112,52 @@ local function headers(auth, extra)
   return h
 end
 
---- A sessions answer -> what happens next (pure): { session = {...} } | { two_factor = ticket } | { error }.
-function M.parse_session(body, status)
-  if type(body) ~= "table" then return { error = "HTTP " .. tostring(status) } end
-  if type(body.twoFactorAuthenticationTicket) == "string" and body.twoFactorAuthenticationTicket ~= "" and not body.ticket then
-    return { two_factor = body.twoFactorAuthenticationTicket }
+--- A string field, or nil: JSON null decodes to cjson.null, a lightuserdata that is truthy in Lua (0.1.0 read Ubisoft's
+--- 2-step answer `"ticket": null` as a ticket, so 2-step accounts failed with "HTTP 200", Mohamed Hany 2026-11-27). Pure.
+local function str(v)
+  return type(v) == "string" and v ~= "" and v or nil
+end
+M._str = str
+
+--- The top-level key names of an answer, sorted, for the log (never a value). Pure.
+function M.key_names(body)
+  local names = {}
+  for k, v in pairs(type(body) == "table" and body or {}) do
+    names[#names + 1] = tostring(k) .. (type(v) == "string" and v ~= "" and "" or "(empty)")
   end
-  if type(body.ticket) ~= "string" or body.ticket == "" or type(body.sessionId) ~= "string" then
-    return { error = tonumber(status) == 401 and "wrong email or password" or ("HTTP " .. tostring(status)) }
+  table.sort(names)
+  return table.concat(names, ",")
+end
+
+--- A sessions answer -> what happens next (pure): { session = {...} } | { two_factor = ticket } | { error, reason }.
+--- `reason` is a short code for the log: not-json, two-factor, no-ticket, no-session-id, refused.
+function M.parse_session(body, status)
+  if type(body) ~= "table" then return { error = "HTTP " .. tostring(status) .. " (not a JSON answer)", reason = "not-json" } end
+  if str(body.twoFactorAuthenticationTicket) and not str(body.ticket) then
+    return { two_factor = body.twoFactorAuthenticationTicket, reason = "two-factor" }
+  end
+  if not str(body.ticket) or not str(body.sessionId) then
+    local code = tonumber(status)
+    if code == 401 then return { error = "wrong email or password", reason = "refused" } end
+    local msg = str(body.message) and ("Ubisoft said: " .. body.message:sub(1, 80)) or ("HTTP " .. tostring(status))
+    return { error = msg, reason = not str(body.ticket) and "no-ticket" or "no-session-id",
+      ubi_code = tonumber(body.errorCode) or (type(body.errorCode) == "string" and body.errorCode:sub(1, 20)) or nil }
   end
   local exp = M.iso_time(body.expiration)
   return { session = { ticket = body.ticket, sessionId = body.sessionId, until_ = (exp or (now() + 3 * 3600)) - 120,
-    remember = type(body.rememberMeTicket) == "string" and body.rememberMeTicket or nil } }
+    remember = str(body.rememberMeTicket) } }
 end
 
 local function open(auth, extra, how)
   local res, err = post(M.SESSIONS_URL, '{"rememberMe":true}', { source = "ubisoft-auth", headers = headers(auth, extra), timeout = 20 })
-  local r = M.parse_session(decode(res), res and res.status or err)
-  logger:info(string.format("[store:ubisoft] session %s ok=%s two-factor=%s status=%s", how, tostring(r.session ~= nil),
-    tostring(r.two_factor ~= nil), tostring(res and res.status or err or "none")))
+  local body = decode(res)
+  local r = M.parse_session(body, res and res.status or err)
+  -- every step says what came back: the outcome, the reason code, the key names (never a value) and the body's size
+  logger:info(string.format("[store:ubisoft] session %s ok=%s two-factor=%s status=%s reason=%s ubi-code=%s remember-me=%s json=%s bytes=%d keys=%s",
+    how, tostring(r.session ~= nil), tostring(r.two_factor ~= nil), tostring(res and res.status or err or "none"),
+    tostring(r.reason or (r.session and "ok") or "none"), tostring(r.ubi_code or "none"),
+    tostring(r.session ~= nil and r.session.remember ~= nil), tostring(body ~= nil),
+    res and type(res.body) == "string" and #res.body or 0, M.key_names(body)))
   if r.session then
     session, spaces, expired = r.session, nil, false
     if r.session.remember then save({ ubisoft_remember_ticket = r.session.remember }) end
@@ -142,17 +169,33 @@ end
 function M.sign_in(email, password)
   if type(email) ~= "string" or email == "" or type(password) ~= "string" or password == "" then return { error = "email and password are needed" } end
   local r = open("Basic " .. M.base64(email .. ":" .. password), nil, "password")
-  if r.two_factor then return { two_factor = true, ticket = r.two_factor } end
-  if r.session then return { ok = true } end
-  return { error = r.error }
+  if r.two_factor then
+    logger:info("[store:ubisoft] sign-in step=password-ok next=two-step-code")
+    return { two_factor = true, ticket = r.two_factor }
+  end
+  if r.session then return M.signed_in_report({ ok = true }) end
+  logger:info("[store:ubisoft] sign-in step=password failed reason=" .. tostring(r.reason or "none"))
+  return { error = r.error, reason = r.reason }
+end
+
+--- After a sign-in: whether Ubisoft Connect is on this PC (achievements come only for games installed through it), into
+--- the log and the answer (`launcher`), so "signed in but nothing shows" names its cause.
+function M.signed_in_report(out)
+  local ok, av = pcall(function() return (M.deps.more_local or require("store_more_local")).adapters.ubisoft.available() end)
+  local launcher = ok and type(av) == "table" and av.launcher == true
+  logger:info(string.format("[store:ubisoft] signed in ok=true launcher-installed=%s%s", tostring(launcher),
+    launcher and "" or " (achievements need a game installed through Ubisoft Connect on this PC)"))
+  out.launcher = launcher
+  return out
 end
 
 --- The 2-step code for the ticket sign_in returned.
 function M.sign_in_2fa(ticket, code)
   if type(ticket) ~= "string" or ticket == "" or not tostring(code or ""):match("^%d+$") then return { error = "the code is 6 digits" } end
   local r = open("ubi_2fa_v1 t=" .. ticket, { ["Ubi-2faCode"] = tostring(code) }, "2fa")
-  if r.session then return { ok = true } end
-  return { error = r.error or "Ubisoft did not accept the code" }
+  if r.session then return M.signed_in_report({ ok = true }) end
+  logger:info("[store:ubisoft] sign-in step=two-step-code failed reason=" .. tostring(r.reason or "none"))
+  return { error = r.error or "Ubisoft did not accept the code", reason = r.reason }
 end
 
 function M.sign_out()

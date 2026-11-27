@@ -88,7 +88,11 @@ local function token(params)
   if not res then return nil, err or "no answer" end
   local body = decode(res)
   if tonumber(res.status) ~= 200 or not body or type(body.access_token) ~= "string" then
-    return nil, "HTTP " .. tostring(res.status)
+    -- GOG names its refusal (invalid_grant: a used or expired code); the code, never a value, goes into the log
+    local code = type(body) == "table" and type(body.error) == "string" and body.error:sub(1, 40) or nil
+    logger:info(string.format("[store:gog] token step=%s ok=false status=%s json=%s error=%s", params:find("refresh_token", 1, true) and "refresh" or "code",
+      tostring(res.status), tostring(body ~= nil), tostring(code or "none")))
+    return nil, "HTTP " .. tostring(res.status) .. (code and (" " .. code) or "")
   end
   expired = false
   session = { access = body.access_token, until_ = now() + (tonumber(body.expires_in) or 3600) - 60, user = tostring(body.user_id or "") }

@@ -85,7 +85,9 @@ function M.stats()
 end
 
 --- Account one finished request against its source's breaker.
-local function record(source, res, err, t0)
+--- `expected`: statuses the caller expects (`{ [400] = true }`: the Xbox device-code poll answers 400 authorization_pending
+--- until the user approves); they are not logged as failures (0.2.0: three such lines read as an error in a tester's log).
+local function record(source, res, err, t0, expected)
   local status = res and tonumber(res.status)
   local ms = t0 and math.floor((now() - t0) * 1000) or nil
   if status == 429 then
@@ -94,7 +96,7 @@ local function record(source, res, err, t0)
     note(source, "status=429 rate-limited: paused " .. math.floor(M.PAUSE_429_SECONDS / 60) .. " min", ms)
     return
   end
-  if status and status >= 400 then note(source, "status=" .. status, ms) end
+  if status and status >= 400 and not (expected and expected[status]) then note(source, "status=" .. status, ms) end
   local failed = not res or not status or status == 0 or status >= 500
   if failed then
     if not res or not status or status == 0 then
@@ -118,7 +120,7 @@ end
 local function without_source(opts)
   local out = {}
   for k, v in pairs(opts or {}) do
-    if k ~= "source" then out[k] = v end
+    if k ~= "source" and k ~= "expected" then out[k] = v end
   end
   return out
 end
@@ -136,7 +138,7 @@ function M.get(url, opts)
     record(source, nil, res, t0)
     return nil, tostring(res)
   end
-  record(source, res, nil, t0)
+  record(source, res, nil, t0, opts and opts.expected)
   return res
 end
 
@@ -173,7 +175,7 @@ function M.post(url, body, opts)
     local ok, res = pcall(attempt)
     if ok and type(res) == "table" and res.status then
       if (res.status >= 200 and res.status < 300) or res.status == 400 or res.status == 401 then
-        record(source, res, nil, t0)
+        record(source, res, nil, t0, opts and opts.expected)
         return res
       end
       first_err = first_err or res

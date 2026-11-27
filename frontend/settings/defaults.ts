@@ -49,6 +49,8 @@ export interface ThirdPartySettings {
     epicHandedOver: boolean;
     /** ADR-0109: what this plugin pushed to steam-cartridges for Epic copies was forgotten once. */
     epicCopiesForgotten: boolean;
+    /** 0.2.0: store kind -> id of the Steam collection this plugin made for it (a user's own collection is never filled). */
+    ownCollections: Record<string, string>;
 }
 
 export const DEFAULTS: ThirdPartySettings = {
@@ -71,4 +73,5 @@ export const DEFAULTS: ThirdPartySettings = {
     muteMigrated: false,
     epicHandedOver: false,
     epicCopiesForgotten: false,
+    ownCollections: {},
 };

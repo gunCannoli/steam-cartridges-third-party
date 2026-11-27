@@ -8,6 +8,7 @@ import { backend } from "../backend";
 import { showDialog } from "../steam/modal";
 import { gogSignInWithAddress } from "../store-login";
 import { CopyCode } from "./components";
+import { logger } from "../logger";
 
 function openInBrowser(url: string): void {
     (Reflect.get(globalThis, "SteamClient") as { System?: { OpenInSystemBrowser?: (u: string) => void } } | undefined)?.System?.OpenInSystemBrowser?.(url);
@@ -55,6 +56,7 @@ function ExophaseDialog({ onDone, closeModal }: { onDone: () => void; closeModal
         const r = await backend.exophaseSetUser(username.trim()).catch(() => undefined);
         hold.current = false;
         setBusy(false);
+        logger.note(`[signin] exophase ok=${r?.ok === true} services=${Array.isArray(r?.services) ? r!.services!.length : 0}${r?.ok ? "" : ` error=${String(r?.error ?? "no-answer").slice(0, 60)}`}`);
         if (r?.ok) {
             onDone();
             closeModal?.();
@@ -74,7 +76,7 @@ function ExophaseDialog({ onDone, closeModal }: { onDone: () => void; closeModal
                         <TextField value={username} onChange={(e: any) => setUsername(e?.target?.value ?? "")} />
                     </Step>
                     <Message text={msg} />
-                    <Note>Uses your public Exophase profile only — no password or sign-in, and it never expires. Provides achievements for EA and Battle.net, and acts as a fallback for Xbox, Epic, GOG and Ubisoft when not signed in.</Note>
+                    <Note>Uses your public Exophase profile only — no password or sign-in, and it never expires. Exophase only adds achievements: it never adds games. Games come from the stores installed on this PC (EA app, Battle.net, itch.io app and the rest); Exophase fills their achievements, and is the fallback for Xbox, Epic, GOG and Ubisoft when you are not signed in.</Note>
                 </Column>
             }
             strOKButtonText={busy ? "Checking..." : "Connect"}
@@ -112,13 +114,20 @@ function UbisoftDialog({ onDone, closeModal }: { onDone: () => void; closeModal?
         setPassword("");
         hold.current = false;
         setBusy(false);
+        // what the dialog showed, into the log (the backend logs each step's status and reason as well)
+        logger.note(`[signin] ubisoft step=${ticket ? "two-step-code" : "password"} ok=${r?.ok === true} two-step-asked=${r?.two_factor === true} reason=${r?.reason ?? (r ? "none" : "no-answer")} launcher=${r?.launcher ?? "unknown"}`);
         if (r?.two_factor && r?.ticket) {
             setTicket(r.ticket);
-            setMsg("Enter the code from your authenticator app or email.");
+            setMsg("Ubisoft asks for your 2-step code: enter the code from your authenticator app or email.");
             return;
         }
         if (r?.ok) {
             onDone();
+            if (r.launcher === false) {
+                setMsg("Signed in. Ubisoft Connect is not installed on this PC, so there are no Ubisoft games to show achievements for yet.");
+                setTimeout(() => closeModal?.(), 4000);
+                return;
+            }
             closeModal?.();
             return;
         }
@@ -173,6 +182,7 @@ function XboxDialog({ onDone, closeModal }: { onDone: () => void; closeModal?: (
             const start = (await backend.xboxSignInStart().catch(() => ({ error: "Could not reach Microsoft's sign-in." }))) as DeviceStart;
             if (!alive) return;
             if (!start.device_code || !start.user_code || !start.verification_uri) {
+                logger.note(`[signin] xbox step=device-code ok=false error=${String(start.error ?? "none").slice(0, 80)}`);
                 setMsg(start.error ?? "Could not start the sign-in.");
                 return;
             }
@@ -184,17 +194,22 @@ function XboxDialog({ onDone, closeModal }: { onDone: () => void; closeModal?: (
                 if (!alive) return;
                 const res: any = await backend.xboxSignInPoll(start.device_code).catch(() => ({ pending: true }));
                 if (res.ok) {
+                    logger.note("[signin] xbox ok=true");
                     setMsg(`Signed in as ${res.gamertag ?? "your Xbox account"}`);
                     onDone();
                     setTimeout(() => closeModal?.(), 1200);
                     return;
                 }
                 if (res.error) {
+                    logger.note(`[signin] xbox ok=false error=${String(res.error).slice(0, 80)}`);
                     setMsg(res.error);
                     return;
                 }
             }
-            if (alive) setMsg("The code expired. Close this and sign in again.");
+            if (alive) {
+                logger.note("[signin] xbox ok=false error=code-expired-in-dialog");
+                setMsg("The code expired. Close this and sign in again.");
+            }
         })();
         return () => {
             alive = false; // a closed dialog stops its poll
@@ -246,6 +261,7 @@ function GogDialog({ url, onDone, closeModal }: { url: string; onDone: () => voi
         const r = await gogSignInWithAddress(text.trim());
         hold.current = false;
         setBusy(false);
+        logger.note(`[signin] gog route=paste ok=${r.ok === true}${r.ok ? "" : ` error=${String(r.error ?? "none").slice(0, 60)}`}`);
         if (r.ok) {
             onDone();
             closeModal?.();

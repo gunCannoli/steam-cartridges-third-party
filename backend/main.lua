@@ -20,6 +20,7 @@ end
 StoreInstalledGames      = STORE_RPC.StoreInstalledGames
 StoreAccounts            = STORE_RPC.StoreAccounts
 StoreAutoAdded           = STORE_RPC.StoreAutoAdded
+StoreShortcutRemoved     = STORE_RPC.StoreShortcutRemoved
 StoreAddedShortcuts      = STORE_RPC.StoreAddedShortcuts
 StoreInstallAction       = STORE_RPC.StoreInstallAction
 StoreOwnedXbox           = STORE_RPC.StoreOwnedXbox

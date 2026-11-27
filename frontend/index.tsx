@@ -15,6 +15,7 @@ import { installStoreSync, runSync } from './store-sync';
 import { installEpicLauncher, refreshEpicList } from './epic-launcher';
 import { logger } from './logger';
 import { installErrorCapture, LoggedBoundary } from './errors';
+import { coreTooOld } from './install-state';
 
 const libraryProvider = {
     id: "steam-cartridges-third-party",
@@ -36,11 +37,34 @@ const libraryProvider = {
 };
 
 // ADR-0108: this plugin's settings live in its own panel in Millennium's plugin list. The registration below only lets
-// steam-cartridges show a one-line pointer to it (no `render`: the core never draws an expansion's settings).
+// steam-cartridges show a one-line pointer to it. steam-cartridges 0.7.4+ (API 1.3.0) ignores `render`; 0.7.3 and older
+// (API 1.2.0) call it for every panel, and without one their whole settings page failed ("e.render is not a function",
+// 8thhood 2026-11-27). So `render` is always there and draws the pointer, plus the update note on an old core.
+function SettingsPointer() {
+    const old = coreTooOld((window as any).SteamCartridges?.version);
+    return (
+        <div style={{ padding: '4px 0', opacity: 0.85, lineHeight: 1.4 }}>
+            <div>Third Party has its own settings: Millennium's plugin list › Steam Cartridges: Third Party.</div>
+            {old && (
+                <div style={{ color: '#ffc82c', marginTop: 4 }}>
+                    This Steam Cartridges is too old for Third Party (needs 0.7.4-beta or newer): owned games are not added and
+                    nothing is greyed out until it is updated.
+                </div>
+            )}
+        </div>
+    );
+}
 const settingsExtension = {
     id: "third-party",
     title: "Steam Cartridges: Third Party",
     order: 30,
+    render: () => {
+        try {
+            return <SettingsPointer />;
+        } catch {
+            return null;
+        }
+    },
 };
 
 /** The plugin's own panel: waits for the first settings read so every toggle shows its stored value. */
@@ -67,6 +91,19 @@ function coreVersion(api: any): string {
     const v = api?.version;
     return typeof v === 'string' || typeof v === 'number' ? `api ${String(v).slice(0, 24)}` : "api unknown";
 }
+let compatSaid = false;
+/** Once per session, into the log file: which core API this plugin found and whether it is supported. */
+function noteCoreCompat(api: any): void {
+    if (compatSaid) return;
+    compatSaid = true;
+    const v = api?.version;
+    if (coreTooOld(v)) {
+        logger.warn(`[core] api=${String(v).slice(0, 12)} supported=false need=1.3.0 (steam-cartridges 0.7.4-beta+): owned Xbox games are not added, nothing is greyed out, the settings pointer shows an update note`);
+    } else {
+        logger.note(`[core] api=${String(v ?? 'unknown').slice(0, 12)} supported=true install-state=${typeof api?.reportInstallState === 'function'} forget=${typeof api?.forgetGame === 'function'}`);
+    }
+}
+
 function withCore(fn: (api: any) => void): void {
     const api = (window as any).SteamCartridges;
     if (api && typeof api.registerSettingsPanel === 'function') {
@@ -134,7 +171,10 @@ async function start(): Promise<void> {
         if (key === 'autoAddEpicGames' || key === 'autoAddInstalled' || key === 'installedOnly') void runSync();
         if (key === 'services' || key === 'installedOnly' || key === 'hideNoise' || key === 'skipOnSteam' || key === 'fillFromSources') storesChanged();
     });
-    withCore((api) => installPush(api));
+    withCore((api) => {
+        noteCoreCompat(api);
+        installPush(api);
+    });
 }
 
 export default definePlugin(() => {
