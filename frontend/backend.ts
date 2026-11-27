@@ -1,0 +1,116 @@
+async function rawCall<R>(name: string, payload: object): Promise<R> {
+  const millennium = (window as any)['Millennium'];
+  const callFn = millennium ? millennium['callServerMethod'] : undefined;
+  const candidates = ['steam-cartridges-third-party-dev', 'steam-cartridges-third-party'];
+  let lastErr: any;
+  for (const plugin of candidates) {
+    try {
+      if (typeof callFn === 'function') {
+        const raw = await callFn.call(millennium, plugin, name, {
+          payload: JSON.stringify(payload),
+        });
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`Failed to call backend method ${name}`);
+}
+
+const failedCalls = new Set<string>();
+
+/** One call to the backend. A call that fails (no backend, bad answer) leaves one `[ui]` line per method in the log file. */
+export async function callBackend<R>(name: string, payload: object = {}): Promise<R> {
+  try {
+    return await rawCall<R>(name, payload);
+  } catch (err) {
+    if (name !== 'StoreLogLine' && !failedCalls.has(name)) {
+      failedCalls.add(name);
+      const why = String((err as any)?.message ?? err).slice(0, 120);
+      void rawCall('StoreLogLine', { level: 'warn', text: `backend call ${name} failed: ${why}` }).catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+/** An installed Epic or Xbox game (backend store_service.installed_games). */
+export interface InstalledStoreGame {
+  /** Epic AppName or Xbox package family name. */
+  key: string;
+  title: string;
+  /** The shortcut appid when the library already has one for it. */
+  inLibrary?: number;
+  /** Set when that shortcut matched by name only (one made by hand): its name (ADR-0070). */
+  inLibraryAs?: string;
+  /** Auto-add (or the panel's Add) made a shortcut for it before: auto-add never adds it again (ADR-0070). */
+  autoAdded?: boolean;
+  /** How a shortcut for it is set up; absent when it cannot be (no Epic launcher found). */
+  launch?: { exe: string; start_dir: string; launch_options: string };
+}
+
+/** What the push sends to steam-cartridges for one copy (backend store_service.game_data, ADR-0067). */
+export interface StoreGameData {
+  copy?: { kind: 'epic' | 'xbox'; title?: string } | null;
+  metadata?: Record<string, unknown>;
+  media?: unknown[];
+  achievements?: { source: string; key: string; title?: string; achievements: unknown[]; unlocks: Record<string, number> };
+  error?: string;
+}
+
+export const backend = {
+  storeAccounts: () => callBackend<{ epic: { found: boolean; private: boolean }; xbox: { signed_in: boolean; expired?: boolean; gamertag?: string }; gog?: { signed_in: boolean; expired?: boolean }; ubisoft?: { signed_in: boolean; expired?: boolean }; exophase?: { configured: boolean; username?: string; services?: string[] } }>("StoreAccounts"),
+  /** Phase 11: GOG's and Ubisoft's sign-ins, and their achievements. The Ubisoft password is passed on once, never kept. */
+  gogSignInUrl: () => callBackend<{ url: string }>("GogSignInUrl"),
+  gogSignInFinish: (url: string) => callBackend<{ ok: boolean; error?: string }>("GogSignInFinish", { url }),
+  gogSignOut: () => callBackend<{ ok: boolean }>("GogSignOut"),
+  ubisoftSignIn: (email: string, password: string) => callBackend<{ ok?: boolean; two_factor?: boolean; ticket?: string; error?: string }>("UbisoftSignIn", { email, password }),
+  ubisoftSignIn2fa: (ticket: string, code: string) => callBackend<{ ok?: boolean; error?: string }>("UbisoftSignIn2fa", { ticket, code }),
+  ubisoftSignOut: () => callBackend<{ ok: boolean }>("UbisoftSignOut"),
+  storeUbisoftAchievements: (appid: number) => callBackend<{ set?: unknown; reason?: string }>("StoreUbisoftAchievements", { appid }),
+  /** Exophase public profile: achievements for EA & Battle.net, and fallback for Xbox, Epic, GOG & Ubisoft. */
+  exophaseSetUser: (username: string) => callBackend<{ ok: boolean; username?: string; services?: string[]; error?: string }>("ExophaseSetUser", { username }),
+  exophaseClearUser: () => callBackend<{ ok: boolean }>("ExophaseClearUser"),
+  storeEaAchievements: (appid: number) => callBackend<{ set?: unknown; reason?: string }>("StoreEaAchievements", { appid }),
+  storeBattlenetAchievements: (appid: number) => callBackend<{ set?: unknown; reason?: string }>("StoreBattlenetAchievements", { appid }),
+  storeMoreShortcuts: (id: string) => callBackend<{ appids: number[] }>("StoreMoreShortcuts", { id }),
+  /** Phase 12: the tester report (counts, yes/no, statuses, this session's tagged log lines). */
+  /** Writes the [report] block (full: at start-up) or the settings line (a change) into the plugin's log file. */
+  storeIconCache: (appid: number) => callBackend<{ entries: Record<string, string> }>("StoreIconCache", { appid }),
+  storeIconCachePut: (appid: number, entries: Record<string, string>) => callBackend<{ kept: number }>("StoreIconCachePut", { appid, entries }),
+  storeLogLine: (level: "info" | "warn" | "error", text: string) => callBackend<{ ok: boolean }>("StoreLogLine", { level, text }),
+  storeLogReport: (settings: Record<string, boolean | number>, full: boolean) => callBackend<{ lines: number }>("StoreLogReport", { settings, full }),
+  storeInstalledGames: (allowXbox: boolean = true, allowEpic: boolean = false, allowRockstar: boolean = false, rockstarMode: "launcher" | "exe" = "launcher", more: string[] = []) =>
+    callBackend<{
+      epic: InstalledStoreGame[];
+      xbox: InstalledStoreGame[];
+      rockstar?: InstalledStoreGame[];
+      uninstalled?: { epic: Array<{ key: string; appid: number; title: string }>; xbox: Array<{ key: string; appid: number; title: string }>; rockstar?: Array<{ key: string; appid: number; title: string }> };
+      epicLauncher?: boolean;
+      epicOn?: boolean;
+    } & Record<string, any>>("StoreInstalledGames", { allowXbox, allowEpic, allowRockstar, rockstarMode, more }),
+  /** ADR-0110 sensor: which processes run after a Rockstar shortcut's Play (the backend logs the line). */
+  storeRockstarLaunchCheck: (appid: number, underSteam: boolean, after: number) =>
+    callBackend<{ rockstar: boolean; titleId?: string; spec?: string; launcherSeen?: boolean; gameSeen?: boolean }>("StoreRockstarLaunchCheck", { appid, underSteam, after }),
+  /** ADR-0109: the shortcuts auto-add made for one store that are still in the library. */
+  storeAddedShortcuts: (kind: 'epic' | 'xbox') => callBackend<{ shortcuts: { appid: number; title: string }[] }>("StoreAddedShortcuts", { kind }),
+  xboxSignInStart: () => callBackend<{ ok: boolean; user_code: string; verification_uri: string; device_code: string; interval: number; expires_in: number }>("XboxSignInStart"),
+  xboxSignInPoll: (device_code: string) => callBackend<{ status: string; gamertag?: string; error?: string }>("XboxSignInPoll", { device_code }),
+  xboxSignOut: () => callBackend<{ ok: boolean }>("XboxSignOut"),
+  storeEpicLaunchShortcuts: () => callBackend<{ appids: number[] }>("StoreEpicLaunchShortcuts"),
+  storeRunning: (appid: number) => callBackend<{ store: boolean; kind?: string; running?: boolean }>("StoreRunning", { appid }),
+  storeXboxRepairs: () => callBackend<{ repairs: { appid: number; title?: string; exe: string; start_dir: string; launch_options?: string }[] }>("StoreXboxRepairs"),
+  storeLibraryCopies: (allowEpic: boolean, allowXbox: boolean) => callBackend<{ copies: { appid: number; kind: 'epic' | 'xbox' }[] }>("StoreLibraryCopies", { allowEpic, allowXbox }),
+  storeGameData: (appid: number, allowEpic: boolean, allowXbox: boolean, achievements: boolean, metadata: boolean = true) =>
+    callBackend<StoreGameData>("StoreGameData", { appid, allowEpic, allowXbox, achievements, metadata }),
+  /** Phase 8 (EXPERIMENTAL): the shortcuts that run a GOG game, and one's unlocks from Galaxy's database. */
+  storeGogShortcuts: () => callBackend<{ appids: number[] }>("StoreGogShortcuts"),
+  storeGogAchievements: (appid: number) => callBackend<{ set?: unknown; reason?: string }>("StoreGogAchievements", { appid }),
+  storeEpicPrelaunch: (appid: number, heldAt: number) => callBackend<{ epic?: boolean; closed?: boolean; reason?: string }>("StoreEpicPrelaunch", { appid, heldAt }),
+  storeEpicReap: (appid: number, act: "start" | "tick" | "stop") => callBackend<{ active?: boolean; phase?: string; reason?: string }>("StoreEpicReap", { appid, act }),
+  storeAutoAdded: (kind: string, key: string, appid: number, title: string) => callBackend<{ ok: boolean }>("StoreAutoAdded", { kind, key, appid, title }),
+  /** ADR-0107: Install for a not-installed store game opens the store's page. */
+  storeInstallAction: (appid: number) => callBackend<{ ok: boolean; via: string; kind?: string }>("StoreInstallAction", { appid }),
+  /** Tier 2: the Xbox PC games the player owns, not installed and not in the library yet. */
+  storeOwnedXbox: () => callBackend<{ games: Array<InstalledStoreGame & { key: string; titleId?: string; autoAdded?: boolean; launch?: { exe: string; start_dir: string; launch_options: string } }>; signedIn: boolean; error?: string }>("StoreOwnedXbox"),
+};

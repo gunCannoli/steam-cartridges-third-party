@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/SteamClientHomebrew/Millennium/main/src/system/plugin-schema.json",
+  "name": "steam-cartridges-third-party",
+  "common_name": "Steam Cartridges: Third Party",
+  "description": "Installed games and achievements from Xbox, GOG, Ubisoft Connect, EA app, Rockstar and more, for Steam Cartridges.",
+  "version": "0.1.0-beta",
+  "useBackend": true,
+  "backendType": "lua"
+}

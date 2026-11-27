@@ -1,0 +1,19 @@
+{
+  "name": "steam-cartridges-third-party",
+  "version": "0.1.0-beta",
+  "private": true,
+  "description": "Installed games and achievements from Xbox, GOG, Ubisoft Connect, EA app, Rockstar and more, for Steam Cartridges.",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "millennium-ttc --build prod"
+  },
+  "dependencies": {
+    "@steambrew/client": "^5.8.5"
+  },
+  "devDependencies": {
+    "@steambrew/ttc": "^2.8.7",
+    "@types/react": "19.1.1",
+    "@types/react-dom": "19.1.1",
+    "typescript": "^5.9.3"
+  }
+}
