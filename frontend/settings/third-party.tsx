@@ -133,6 +133,7 @@ export function ThirdPartySection() {
     const [hideNoise, setHideNoise] = useSetting("hideNoise");
     const [skipOnSteam, setSkipOnSteam] = useSetting("skipOnSteam");
     const [fillFrom, setFillFrom] = useSetting("fillFromSources");
+    const [tagged, setTagged] = useSetting("taggedCopies");
     const [accounts, setAccounts] = useState<Accounts | null>(lastAccounts);
     const [detected, setDetected] = useState<DetectedStoreRow[] | null>(lastDetected);
 
@@ -245,6 +246,12 @@ export function ThirdPartySection() {
                             description="Skips demos, trials, betas, soundtracks, tools and store launchers"
                             value={hideNoise !== false}
                             onChange={setHideNoise}
+                        />
+                        <ToggleRow
+                            label="Add a store copy next to my own shortcuts"
+                            description='A game you already have a shortcut for gets a second one, "Game (Xbox)", with its achievements. Yours is never changed; delete the one you do not want'
+                            value={tagged !== false}
+                            onChange={setTagged}
                         />
                         <ToggleRow
                             label="Skip games already on Steam"

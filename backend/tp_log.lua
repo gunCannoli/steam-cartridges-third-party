@@ -89,7 +89,7 @@ function M.tee(logger)
   end
   logger.__tp_teed = true
   -- the file this plugin wrote before 2026-11-19 (config/steam-cartridges/third-party.log) is not read any more
-  pcall(function() if not M.deps.path then os.remove(require("data_dir").file("third-party.log")) end end)
+  pcall(function() if not M.deps.path then os.remove(require("data_dir").legacy_file("third-party.log")) end end)
   local os_name, version = "?", "?"
   pcall(function() os_name = require("platform").os_name() end)
   pcall(function() version = require("plugin_version").get().version end)

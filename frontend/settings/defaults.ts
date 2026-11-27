@@ -49,6 +49,11 @@ export interface ThirdPartySettings {
     epicHandedOver: boolean;
     /** ADR-0109: what this plugin pushed to steam-cartridges for Epic copies was forgotten once. */
     epicCopiesForgotten: boolean;
+    /**
+     * ADR-0116: a store game the user already has a shortcut for (by name, or one that starts it another way) gets a second
+     * shortcut from this plugin, named "<title> (<store>)", carrying its achievements; the user's own stays as it is.
+     */
+    taggedCopies: boolean;
     /** 0.2.0: store kind -> id of the Steam collection this plugin made for it (a user's own collection is never filled). */
     ownCollections: Record<string, string>;
 }
@@ -74,4 +79,5 @@ export const DEFAULTS: ThirdPartySettings = {
     epicHandedOver: false,
     epicCopiesForgotten: false,
     ownCollections: {},
+    taggedCopies: true,
 };

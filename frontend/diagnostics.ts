@@ -9,7 +9,7 @@ export function settingsSummary(get: (k: any) => any = setting): Record<string, 
     const out: Record<string, boolean | number> = {};
     const services = get("services") ?? {};
     out["services.epic"] = services.epicEnabled === true;
-    for (const k of ["autoAddInstalled", "autoAddEpicGames", "muteStoreNotifications", "installedOnly", "hideNoise", "skipOnSteam", "fillFromSources", "epicOverlayWorkaround", "epicHandedOver"]) {
+    for (const k of ["autoAddInstalled", "autoAddEpicGames", "muteStoreNotifications", "installedOnly", "hideNoise", "skipOnSteam", "fillFromSources", "epicOverlayWorkaround", "epicHandedOver", "taggedCopies"]) {
         out[k] = get(k) === true;
     }
     return out;

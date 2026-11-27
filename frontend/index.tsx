@@ -168,7 +168,7 @@ async function start(): Promise<void> {
     });
     onSettingChange((key) => {
         logSettingsChanged();
-        if (key === 'autoAddEpicGames' || key === 'autoAddInstalled' || key === 'installedOnly') void runSync();
+        if (key === 'autoAddEpicGames' || key === 'autoAddInstalled' || key === 'installedOnly' || key === 'taggedCopies') void runSync();
         if (key === 'services' || key === 'installedOnly' || key === 'hideNoise' || key === 'skipOnSteam' || key === 'fillFromSources') storesChanged();
     });
     withCore((api) => {

@@ -67,6 +67,14 @@ local function get_env_map()
   local stored = parse_env_all(data_dir.file(".env")) or {}
   local merged = {}
   for k, v in pairs(legacy) do merged[k] = v end
+  -- ADR-0116: until the move to the plugin's own folder has finished, this plugin's sign-ins are still read from
+  -- steam-cartridges' .env (its own keys only), so a move that failed half-way signs nobody out
+  local ok_m, migrate = pcall(require, "migrate_data")
+  if ok_m and not migrate.done() then
+    for k, v in pairs(parse_env_all(data_dir.legacy_file(".env")) or {}) do
+      if migrate.is_own_key(k) then merged[k] = v end
+    end
+  end
   for k, v in pairs(stored) do merged[k] = v end
   if next(merged) then
     cached_env = merged
@@ -168,7 +176,7 @@ function config.get_value(key)
   return nil
 end
 
---- Save key-value pairs into data_dir .env
+--- Save key-value pairs into the plugin's own .env (data_dir, ADR-0116: no longer steam-cartridges' file)
 function config.save_credentials(map)
   if type(map) ~= "table" then return false end
   local env_path = data_dir.file(".env")

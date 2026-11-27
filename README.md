@@ -21,6 +21,8 @@ launchers into Steam: installed games, their Game Info and artwork, and achievem
 - **Uninstalled games stay greyed out** (optional), and **Install** opens the store's page.
 - **Your own shortcuts and collections are left alone:** only shortcuts this plugin added are greyed out or removed, and
   new games go into a collection it made ("Xbox (Third Party)" when you already have an "Xbox" collection).
+- **A store copy next to your own shortcut:** if you already made a shortcut for a store game, the plugin adds a second
+  one, "Game (Xbox)", with the store's achievements. Keep whichever you like; a deleted copy is not added again.
 
 Epic Games is off use plugin [steam-epic-games](https://github.com/k0d13/steam-epic-games)
 

@@ -5,6 +5,24 @@ All notable changes to **Steam Cartridges: Third Party**. Format follows
 
 ## [Unreleased]
 
+## [0.2.1-beta] - 2026-11-27
+
+Still requires Steam Cartridges 0.7.4-beta or newer.
+
+### Added
+
+- **A store copy next to your own shortcuts.** When you already have a shortcut for a store game (one you made, or one
+  another tool made), the plugin adds its own second shortcut, named like "Forza Horizon 4 (Xbox)", which gets the
+  store's achievements, Game Info and artwork. Your shortcut is never changed; delete whichever one you don't want, and a
+  deleted copy is not added again. Turn it off with "Add a store copy next to my own shortcuts".
+
+### Changed
+
+- **The plugin keeps its own data folder:** `<Steam>/millennium/config/steam-cartridges-third-party`, beside its log. On
+  the first start after updating, it moves its files and sign-ins there from Steam Cartridges' folder, so you stay
+  signed in. Steam Cartridges' own settings and keys are not touched. If the move cannot finish, nothing is lost: the
+  plugin keeps reading the old place and tries again on the next start.
+
 ## [0.2.0-beta] - 2026-11-27
 
 Fixes from the first testers' reports. Still requires Steam Cartridges 0.7.4-beta or newer.
@@ -77,6 +95,7 @@ The first public build. Requires Steam Cartridges 0.7.4-beta or newer. Windows o
   the plugin's own code and settings-panel crashes are written there too. No passwords, tokens, account ids, user names or
   folder paths.
 
-[Unreleased]: https://github.com/gunCannoli/steam-cartridges-third-party/compare/v0.2.0-beta...HEAD
+[Unreleased]: https://github.com/gunCannoli/steam-cartridges-third-party/compare/v0.2.1-beta...HEAD
+[0.2.1-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.2.1-beta
 [0.2.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.2.0-beta
 [0.1.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.1.0-beta

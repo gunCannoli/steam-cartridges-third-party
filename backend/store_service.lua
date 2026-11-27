@@ -569,9 +569,9 @@ function M.owned_xbox(_ctx)
     if pfn then have[pfn:lower()] = true end
     local name = e.appname or e.AppName or e.name
     for _, n in ipairs({ M.norm_title(name), M.loose_title(name) }) do
-      if n ~= "" then by_title[n] = true end
+      if n ~= "" and not by_title[n] then by_title[n] = tostring(name or "") end
     end
-    for _, hex in ipairs(M.xbox_title_ids_in(tostring(e.exe or "") .. " " .. tostring(e.launch_options or ""))) do title_ids[hex] = true end
+    for _, hex in ipairs(M.xbox_title_ids_in(tostring(e.exe or "") .. " " .. tostring(e.launch_options or ""))) do title_ids[hex] = tostring(name or "") end
   end
   local out, skipped = {}, { have = 0, invalid = 0, named = 0, lapsed = 0, linked = 0 }
   local pass, pass_field, played_field = 0, 0, 0
@@ -584,17 +584,23 @@ function M.owned_xbox(_ctx)
     if have[tostring(t.pfn):lower()] then skipped.have = skipped.have + 1
     elseif not spec then skipped.invalid = skipped.invalid + 1
     elseif lapsed then skipped.lapsed = skipped.lapsed + 1
-    elseif t.name ~= "" and (by_title[M.norm_title(t.name)] or (M.loose_title(t.name) ~= "" and by_title[M.loose_title(t.name)])) then
-      skipped.named = skipped.named + 1
-    elseif title_ids[string.format("%x", tonumber(t.titleId) or -1)] then skipped.linked = skipped.linked + 1
     else
+      -- ADR-0116: the user's own shortcut for it (by name, or one that starts it through ms-xbl-) stays as it is; the game
+      -- is still offered, with that shortcut's name, so the frontend can add a tagged copy ("Name (Xbox)") beside it
+      local as = t.name ~= "" and (by_title[M.norm_title(t.name)] or (M.loose_title(t.name) ~= "" and by_title[M.loose_title(t.name)])) or nil
+      local by = as and "name" or nil
+      if not as then
+        as = title_ids[string.format("%x", tonumber(t.titleId) or -1)]
+        by = as and "title-id" or nil
+      end
+      if by == "name" then skipped.named = skipped.named + 1 elseif by == "title-id" then skipped.linked = skipped.linked + 1 end
       out[#out + 1] = { key = t.pfn, title = t.name ~= "" and t.name or t.pfn, titleId = t.titleId, launch = spec,
-        autoAdded = auto_added.has("xboxowned", t.pfn) or auto_added.has("xbox", t.pfn) }
+        autoAdded = auto_added.has("xboxowned", t.pfn) or auto_added.has("xbox", t.pfn), inLibraryAs = as, matchedBy = by }
     end
   end
   -- pass-field / played-field: how many titles carried titlehub's gamePass and lastTimePlayed (0 would mean the filter has nothing to read)
-  local line = string.format("[store:xbox] owned pc=%d game-pass=%d pass-field=%d played-field=%d offered=%d skipped (installed-or-in-library=%d, invalid=%d, named=%d, title-id-link=%d, game-pass-not-played-in-%dd=%d)",
-    #titles, pass, pass_field, played_field, #out, skipped.have, skipped.invalid, skipped.named, skipped.linked, GAME_PASS_DAYS, skipped.lapsed)
+  local line = string.format("[store:xbox] owned pc=%d game-pass=%d pass-field=%d played-field=%d offered=%d skipped (installed-or-in-library=%d, invalid=%d, game-pass-not-played-in-%dd=%d) user-shortcut (named=%d, title-id-link=%d)",
+    #titles, pass, pass_field, played_field, #out, skipped.have, skipped.invalid, GAME_PASS_DAYS, skipped.lapsed, skipped.named, skipped.linked)
   if line ~= owned_logged then owned_logged = line; logger:info(line) end -- once per change, not once per minute
   return { games = out, signedIn = true }
 end

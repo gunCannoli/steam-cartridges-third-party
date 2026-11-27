@@ -8,6 +8,11 @@ end
 local logger     = require("logger")
 -- Every backend line also goes to <Steam>/millennium/config/steam-cartridges-third-party/steam-cartridges-third-party.log (the file testers send)
 pcall(function() require("tp_log").tee(logger) end)
+-- ADR-0116: this plugin's data moves out of steam-cartridges' folder into its own, once, before any store module reads it
+pcall(function()
+  local ok, err = pcall(function() require("migrate_data").run() end)
+  if not ok then logger:warn("[migrate] own data folder: failed (" .. require("tp_log").scrub(tostring(err)):sub(1, 120) .. "); runs again next start") end
+end)
 local millennium = require("millennium")
 -- A module that fails to load kills the backend before any feature logs: say so in the plugin's own file, then fail as before.
 local ok_rpc, STORE_RPC = pcall(require, "store_rpc")

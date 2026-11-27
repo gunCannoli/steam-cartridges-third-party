@@ -51,6 +51,8 @@ export interface InstalledStoreGame {
   noise?: boolean;
   /** Why the backend marked it (Xbox: "catalog-app", "system-package"). */
   noiseWhy?: string;
+  /** Owned Xbox games: how the user's own shortcut for it was found ("name" or "title-id"; with inLibraryAs). */
+  matchedBy?: string;
 }
 
 /** What the push sends to steam-cartridges for one copy (backend store_service.game_data, ADR-0067). */
