@@ -20,7 +20,7 @@ launchers into Steam: installed games, their Game Info and artwork, and achievem
     No password, nothing expires.
 - **Uninstalled games stay greyed out** (optional), and **Install** opens the store's page.
 
-Epic Games is off by default: that store belongs to its own plugin.
+Epic Games is off use plugin [steam-epic-games](https://github.com/k0d13/steam-epic-games)
 
 ## Install
 
