@@ -18,6 +18,8 @@ import { sameGame } from "./titles";
 
 const SHORTCUT_TYPE = 1073741824;
 const PACE_MS = 100;
+/** Guardrail 26: removals per start (paced); the rest are taken at the next start. */
+export const MAX_REMOVALS = 1000;
 
 export type HealVerdict = "remove" | "not-in-library" | "not-shortcut" | "played" | "renamed" | "user-collection";
 
@@ -96,6 +98,8 @@ export async function removeGuarded(candidates: HealCandidate[], tag: "heal" | "
             logger.note(`[${tag}] candidates=${candidates.length} removed=0 kept (${keptText})`);
             return 0;
         }
+        const later = go.length > MAX_REMOVALS ? go.length - MAX_REMOVALS : 0;
+        if (later > 0) go.length = MAX_REMOVALS;
         const backup = await backend.storeHealBackup(go).catch(() => undefined);
         if (backup?.ok !== true) {
             logger.warn(`[${tag}] candidates=${candidates.length} removed=0 reason=backup-failed kept (${keptText})`);
@@ -118,7 +122,7 @@ export async function removeGuarded(candidates: HealCandidate[], tag: "heal" | "
             }
             await new Promise((r) => setTimeout(r, PACE_MS));
         }
-        logger.note(`[${tag}] candidates=${candidates.length} removed=${removed} failed=${failed} kept (${keptText}) backup=removed_shortcuts.json`);
+        logger.note(`[${tag}] candidates=${candidates.length} removed=${removed} failed=${failed} kept (${keptText})${later > 0 ? ` next-start=${later}` : ""} backup=removed_shortcuts.json`);
         return removed;
     } catch (err) {
         logger.warn(`[${tag}] removal stopped:`, err);

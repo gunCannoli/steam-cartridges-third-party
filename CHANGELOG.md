@@ -20,6 +20,11 @@ the full-size Xbox achievement art at every start).
   longer installed. Only shortcuts it made itself and that you never touched: a game you played, renamed, made a favourite
   or put in a collection of your own stays. Nothing needs deleting by hand. Each removed shortcut is written to
   `removed_shortcuts.json` in the plugin's data folder first, so it can be put back.
+- **PC games only.** A game is added only when a PC can start it: an Xbox package made only for the console, phones or
+  HoloLens, and an Android, iPhone, Mac, web or console build in any store are left out (the log counts them).
+- **Lighter in the background:** the look for newly installed games slows down while nothing changes (from every minute
+  to every 10 minutes; a change or a settings edit brings it back to every minute), icon downloads have a per-start budget,
+  and the library clean-up removes at most 1,000 shortcuts per start (the rest at the next one).
 - **Achievement icons are made small once:** every store icon is turned into a 128 px picture, square ones too (a
   square Xbox picture is still megabytes), and kept. An icon that cannot be read is remembered and never downloaded again.
 

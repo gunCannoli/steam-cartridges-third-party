@@ -315,6 +315,41 @@ end
 --- launch_options } for SteamClient.Apps.AddShortcut. Local data, except an Xbox game whose package names a resource or
 --- an identifier instead of a title: the catalog is asked once (ctx.allowXbox, remembered like any lookup), so the new
 --- shortcut carries the name Steam's store search can match.
+--- Build types a PC cannot start (lower case, with the dot): phones, Macs, the web, consoles.
+M.NOT_PC_TYPES = { ".apk", ".xapk", ".aab", ".apks", ".ipa", ".app", ".dmg", ".pkg", ".html", ".htm", ".swf", ".xex", ".nsp", ".xci", ".nro" }
+--- On Windows, a file a shortcut can start directly.
+M.WINDOWS_TYPES = { ".exe", ".bat", ".cmd", ".com", ".lnk" }
+local not_pc_logged = nil
+
+local function file_type(path)
+  local p = tostring(path or ""):gsub('"', ""):gsub("%s+$", ""):lower()
+  return p:match("(%.[%w]+)$")
+end
+
+--- Can a PC start this launch spec (pure)? An exe is needed; a phone, Mac, web or console build never passes; on Windows a
+--- file target must be a Windows program (explorer.exe with a shell:AppsFolder link, a launcher's exe and its URI pass).
+--- Elsewhere (no store here builds for Linux yet) any other file passes: guardrail 23, nothing Windows-only is assumed.
+function M.pc_launch(launch)
+  if type(launch) ~= "table" then return false end
+  local exe = tostring(launch.exe or "")
+  if exe:gsub('"', ""):match("^%s*$") then return false end
+  local t = file_type(exe)
+  for _, bad in ipairs(M.NOT_PC_TYPES) do
+    if t == bad then return false end
+  end
+  local opts = tostring(launch.launch_options or ""):lower()
+  for _, bad in ipairs(M.NOT_PC_TYPES) do
+    if opts:find(bad .. '"', 1, true) or opts:sub(-#bad) == bad then return false end
+  end
+  if on_windows() then
+    for _, ok in ipairs(M.WINDOWS_TYPES) do
+      if t == ok then return true end
+    end
+    return false
+  end
+  return true
+end
+
 function M.installed_games(ctx)
   ctx = ctx or {}
   local games = installed(true)
@@ -481,6 +516,29 @@ function M.installed_games(ctx)
       launch = xbox_local().launch_spec(g),
       noise = why ~= nil or nil, noiseWhy = why,
     }
+  end
+  -- ADR-0118: only games a PC can start reach the sync and the panel (a mobile, Mac or web build is never added)
+  local not_pc = 0
+  for _, k in ipairs({ "epic", "xbox", "rockstar" }) do
+    local kept = {}
+    for _, g in ipairs(out[k] or {}) do
+      if M.pc_launch(g.launch) then kept[#kept + 1] = g else not_pc = not_pc + 1 end
+    end
+    out[k] = kept
+  end
+  for _, id in ipairs(type(ctx.more) == "table" and ctx.more or {}) do
+    if type(out[id]) == "table" then
+      local kept = {}
+      for _, g in ipairs(out[id]) do
+        if g.launch == nil or M.pc_launch(g.launch) then kept[#kept + 1] = g else not_pc = not_pc + 1 end
+      end
+      out[id] = kept
+    end
+  end
+  local xbox_not_pc = tonumber(xbox_local().not_pc) or 0
+  if not_pc + xbox_not_pc > 0 then
+    local line = string.format("[sync] not a PC game, left out: launch=%d xbox-device-family=%d", not_pc, xbox_not_pc)
+    if line ~= not_pc_logged then not_pc_logged = line; logger:info(line) end
   end
   return out
 end

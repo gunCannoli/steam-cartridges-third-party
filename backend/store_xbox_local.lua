@@ -101,7 +101,22 @@ function M.parse_appx_manifest(text)
   -- An Xbox Live game that ships no game config (Microsoft Sudoku, found 2026-10-03) registers a protocol
   -- `xboxliveapp-<number>`: the one local mark that its achievements exist. Its title id comes from the catalog.
   local live = text:find('Name="xboxliveapp%-%d+"') ~= nil
-  return { app_id = app, executable = exe, entry_point = entry, title = title, xbox_live = live }
+  -- 0.3.0 (ADR-0118): the device families the package targets, so a console-only or mobile-only one is never added
+  local families = {}
+  for fam in text:gmatch("<TargetDeviceFamily%s[^>]-Name=\"([^\"]+)\"") do families[#families + 1] = fam end
+  return { app_id = app, executable = exe, entry_point = entry, title = title, xbox_live = live, families = families }
+end
+
+--- Can this package run on a PC (pure)? It names Windows.Desktop or Windows.Universal, or names no family at all (an
+--- installed package Windows accepted). Windows.Xbox, Windows.Mobile, Windows.Holographic, Windows.Team or Windows.IoT
+--- alone means not a PC game.
+function M.pc_family(families)
+  if type(families) ~= "table" or #families == 0 then return true end
+  for _, f in ipairs(families) do
+    local l = tostring(f):lower()
+    if l == "windows.desktop" or l == "windows.universal" then return true end
+  end
+  return false
 end
 
 --- Every installed Xbox Live game: a package with an Xbox game config, or an `xboxliveapp-` protocol in its manifest.
@@ -112,6 +127,7 @@ M.last_packages = nil
 
 function M.installed()
   local out = {}
+  M.not_pc = 0
   local packages = M.parse_packages(run('reg query "' .. M.PACKAGES_KEY .. '" /s /v PackageRootFolder'))
   M.last_packages = #packages
   for _, p in ipairs(packages) do
@@ -124,7 +140,9 @@ function M.installed()
       if game then title_id, store_id = game.title_id, game.store_id end
     end
     local manifest = M.parse_appx_manifest(read(p.root .. "\\AppxManifest.xml")) or {} -- os-ok
-    if title_id or manifest.xbox_live then
+    if (title_id or manifest.xbox_live) and not M.pc_family(manifest.families) then
+      M.not_pc = (M.not_pc or 0) + 1 -- ADR-0118: a console- or mobile-only package (counted in the [store:xbox] scan line)
+    elseif title_id or manifest.xbox_live then
       out[#out + 1] = {
         pfn = M.family_name(p.full_name),
         full_name = p.full_name,

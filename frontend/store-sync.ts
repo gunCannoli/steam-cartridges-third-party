@@ -32,6 +32,19 @@ const ALL_KINDS = Object.keys(STORE_COLLECTIONS) as (keyof typeof STORE_COLLECTI
 type Kind = keyof typeof STORE_COLLECTIONS;
 
 const TICK_MS = 60_000;
+/** Guardrail 26: the longest wait between two looks when nothing changes. */
+export const MAX_TICK_MS = 10 * 60_000;
+const SLOW_SCAN_MS = 5_000;
+let wait = TICK_MS;
+let lastRemoved = 0;
+/** The wait before the next look (pure over the current one): back to TICK_MS on a change, else double, capped. */
+export function nextTickMs(changed: boolean, current = wait): number {
+    return changed ? TICK_MS : Math.min(MAX_TICK_MS, Math.max(TICK_MS, current * 2));
+}
+/** A settings change or a user action: the next look comes at the normal pace again. */
+export function resetTick(): void {
+    wait = TICK_MS;
+}
 const COLLECTION_TRIES = 8;
 
 /** Games requested this session: a game whose add/remove failed is not asked again until the next start. */
@@ -268,6 +281,7 @@ async function runOnce(): Promise<number> {
         }
     }
     const removed = await removeGuarded(gone, "sync");
+    lastRemoved = removed;
     if (n > 0 || removed > 0 || !ranOnce) {
         logger.note(`[sync] auto-add run: added=${n} removed=${removed} installed-only=${onlyInstalled} stores=${ALL_KINDS.filter((k) => stores[k]).join(",")}`);
     }
@@ -324,10 +338,18 @@ export function installStoreSync(onAdded?: (appid: number, kind: Kind) => void):
         await runHeal(); // ADR-0118: once, before the first run (the 0.2.x greyed-out shortcuts)
         await runSync();
         await runRepairs();
-        setInterval(() => {
-            void runSync();
-            void runRepairs();
-        }, TICK_MS);
+        // Guardrail 26: each look scans every store (the registry's app packages, launcher files): a tick that changed nothing
+        // doubles the wait, up to MAX_TICK_MS; one that added or removed a game, or a settings change, starts again at TICK_MS.
+        const tick = async () => {
+            const t0 = Date.now();
+            const changed = (await runSync()) > 0 || lastRemoved > 0;
+            await runRepairs();
+            const ms = Date.now() - t0;
+            if (ms > SLOW_SCAN_MS) logger.note(`[sync] a store scan took ms=${ms} (next look in ${Math.round(nextTickMs(changed) / 1000)} s)`);
+            wait = nextTickMs(changed);
+            setTimeout(() => void tick(), wait);
+        };
+        setTimeout(() => void tick(), wait);
     };
     void start();
 }

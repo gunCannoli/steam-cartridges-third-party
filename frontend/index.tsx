@@ -11,7 +11,7 @@ import { installLifecycle, onLaunched } from './lifecycle';
 import { handOverEpic, migrateAutoAdd, migrateMute, onSettingChange, startSettings, storesOn } from './settings/current';
 import { installPush, storesChanged } from './push';
 import { logReport, logSettingsChanged, noteLoggedSettings } from './diagnostics';
-import { installStoreSync, runSync } from './store-sync';
+import { installStoreSync, resetTick, runSync } from './store-sync';
 import { installEpicLauncher, refreshEpicList } from './epic-launcher';
 import { logger } from './logger';
 import { installErrorCapture, LoggedBoundary } from './errors';
@@ -168,7 +168,7 @@ async function start(): Promise<void> {
     });
     onSettingChange((key) => {
         logSettingsChanged();
-        if (key === 'autoAddEpicGames' || key === 'autoAddInstalled' || key === 'enhanceOwnShortcuts') void runSync();
+        if (key === 'autoAddEpicGames' || key === 'autoAddInstalled' || key === 'enhanceOwnShortcuts') { resetTick(); void runSync(); }
         if (key === 'services' || key === 'hideNoise' || key === 'skipOnSteam' || key === 'fillFromSources') storesChanged();
     });
     withCore((api) => {

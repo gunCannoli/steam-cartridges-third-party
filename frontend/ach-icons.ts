@@ -39,6 +39,10 @@ export function cacheAnswers(value: string | undefined): boolean {
 /** An icon whose sides differ by no more than this share is left alone. */
 const SQUARE_TOLERANCE = 0.06;
 const POOL = 4;
+/** Guardrail 26: icon downloads per session (each is once ever, kept in icon_cache); the rest wait for the next start. */
+export const MAX_DOWNLOADS = 300;
+let downloads = 0;
+let budgetTold = false;
 
 /** The centre square of a w x h picture: { sx, sy, side } (pure). */
 export function centreSquare(w: number, h: number): { sx: number; sy: number; side: number } {
@@ -100,7 +104,17 @@ async function fixIcons(core: CoreSetApi, providerId: string, appid: number, set
         if (cacheAnswers(cache[a.icon])) fromCache++;
         else todo.add(a.icon);
     }
-    const urls = [...todo];
+    let urls = [...todo];
+    const room = Math.max(0, MAX_DOWNLOADS - downloads);
+    if (urls.length > room) {
+        if (!budgetTold) {
+            budgetTold = true;
+            logger.note(`[icons] session budget reached (${MAX_DOWNLOADS} downloads): the remaining icons are fixed at the next start`);
+        }
+        urls = urls.slice(0, room);
+    }
+    downloads += urls.length;
+    if (urls.length === 0) return;
     const fresh: Record<string, string> = {};
     let next = 0;
     await Promise.all(
