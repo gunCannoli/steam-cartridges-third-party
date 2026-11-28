@@ -19,7 +19,7 @@ launchers into Steam: installed games, their Game Info and artwork, and achievem
   - **EA app and Battle.net**, and a fallback for the others: a public [Exophase](https://www.exophase.com) profile name.
     No password, nothing expires.
 - **Installed games only:** a game you uninstall leaves the library again; nothing is added for games an account owns.
-  Since 0.3.0 the plugin also takes back the greyed-out Xbox shortcuts older versions added, when you never touched them
+  Since 0.3.0 the plugin also takes back, once, the greyed-out Xbox shortcuts older versions added, when you never touched them
   (each is listed in `removed_shortcuts.json` in its data folder first).
 - **Your own shortcuts and collections are left alone:** only shortcuts this plugin added are removed, and
   new games go into a collection it made ("Xbox (Third Party)" when you already have an "Xbox" collection).

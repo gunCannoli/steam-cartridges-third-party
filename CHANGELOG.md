@@ -15,16 +15,18 @@ the full-size Xbox achievement art at every start).
 - **Installed games only.** The plugin adds and manages only games installed on this PC. It no longer reads the games
   your Xbox account owns, and adds nothing greyed out. A shortcut it made for a game you uninstall leaves the library
   (only one it made; yours are never touched).
-- **The library heals itself.** At start, the plugin removes the greyed-out Xbox shortcuts that earlier versions added
+- **The library heals itself, once.** At the first start after updating, the plugin removes the greyed-out Xbox shortcuts that earlier versions added
   for games you own but never installed (with Game Pass, often hundreds), and its own Xbox shortcuts whose game is no
   longer installed. Only shortcuts it made itself and that you never touched: a game you played, renamed, made a favourite
   or put in a collection of your own stays. Nothing needs deleting by hand. Each removed shortcut is written to
-  `removed_shortcuts.json` in the plugin's data folder first, so it can be put back.
+  `removed_shortcuts.json` in the plugin's data folder first, so it can be put back. When it has finished, it does not run
+  again (if something stopped it, such as the Xbox app list not being readable, it tries again at the next start).
 - **PC games only.** A game is added only when a PC can start it: an Xbox package made only for the console, phones or
   HoloLens, and an Android, iPhone, Mac, web or console build in any store are left out (the log counts them).
 - **Lighter in the background:** the look for newly installed games slows down while nothing changes (from every minute
   to every 10 minutes; a change or a settings edit brings it back to every minute), icon downloads have a per-start budget,
-  and the library clean-up removes at most 1,000 shortcuts per start (the rest at the next one).
+  and the library clean-up removes at most 1,000 shortcuts per start (the rest at the next one). Opening the settings
+  while the plugin is already scanning the stores now waits for that scan instead of starting another one.
 - **Achievement icons are made small once:** every store icon is turned into a 128 px picture, square ones too (a
   square Xbox picture is still megabytes), and kept. An icon that cannot be read is remembered and never downloaded again.
 

@@ -21,7 +21,25 @@ async function rawCall<R>(name: string, payload: object): Promise<R> {
 const failedCalls = new Set<string>();
 
 /** One call to the backend. A call that fails (no backend, bad answer) leaves one `[ui]` line per method in the log file. */
-export async function callBackend<R>(name: string, payload: object = {}): Promise<R> {
+/**
+ * Guardrail 26 (0.3.0): read-only calls that are already running with the same payload share that answer. The settings panel
+ * mounts more than once and the sync ticks too, and each store scan reads the registry and every launcher's files (8thhood's
+ * log: two scans at the same second, 533 and 959 ms). Writes are never shared.
+ */
+const SHARED_READS = new Set(["StoreInstalledGames", "StoreAccounts", "StoreHealPlan"]);
+const inFlight = new Map<string, Promise<unknown>>();
+
+export function callBackend<R>(name: string, payload: object = {}): Promise<R> {
+  if (!SHARED_READS.has(name)) return callBackendOnce<R>(name, payload);
+  const key = name + " " + JSON.stringify(payload);
+  const running = inFlight.get(key);
+  if (running) return running as Promise<R>;
+  const p = callBackendOnce<R>(name, payload).finally(() => inFlight.delete(key));
+  inFlight.set(key, p);
+  return p;
+}
+
+async function callBackendOnce<R>(name: string, payload: object = {}): Promise<R> {
   try {
     return await rawCall<R>(name, payload);
   } catch (err) {
@@ -119,6 +137,8 @@ export const backend = {
   storeShortcutRemoved: (appid: number) => callBackend<{ ok: boolean }>("StoreShortcutRemoved", { appid }),
   storeHealPlan: () => callBackend<{ candidates?: HealCandidate[]; reason?: string }>("StoreHealPlan", {}),
   storeHealBackup: (entries: HealCandidate[]) => callBackend<{ ok: boolean }>("StoreHealBackup", { entries }),
+  storeHealState: () => callBackend<{ version: number; at?: number; removed?: number }>("StoreHealState", {}),
+  storeHealDone: (version: number, removed: number) => callBackend<{ ok: boolean }>("StoreHealDone", { version, removed }),
   /** ADR-0117: link a user's own shortcut to the store game it matches (its data then comes from that store). */
   storeLinkShortcut: (appid: number, kind: string, key: string, by: string) => callBackend<{ ok: boolean }>("StoreLinkShortcut", { appid, kind, key, by }),
   /** ADR-0107: Install for a not-installed store game opens the store's page. */

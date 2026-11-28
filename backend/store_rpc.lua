@@ -72,6 +72,18 @@ RPC.StoreHealBackup = method("StoreHealBackup", function(data)
   return { ok = ok }
 end)
 
+--- {}: ADR-0118, the heal version that finished cleanly ({ version = 0 } when never).
+RPC.StoreHealState = method("StoreHealState", function(_)
+  return require("heal_state").get()
+end)
+
+--- { version, removed }: ADR-0118, a heal version finished cleanly; later starts skip it.
+RPC.StoreHealDone = method("StoreHealDone", function(data)
+  local ok = require("heal_state").set(tonumber(data.version), tonumber(data.removed))
+  logger:info(string.format("[heal] recorded version=%s ok=%s", tostring(tonumber(data.version)), tostring(ok)))
+  return { ok = ok }
+end)
+
 --- { appid }: the plugin removed a shortcut it made ("Installed games only"): it leaves the made-by-this-plugin list.
 RPC.StoreShortcutRemoved = method("StoreShortcutRemoved", function(data)
   return { ok = require("auto_added_store").forget_made(tonumber(data.appid)) }

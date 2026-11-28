@@ -14,38 +14,13 @@ import { logger } from "./logger";
 import { PROVIDER_ID } from "./push";
 import { forgetReported } from "./install-state";
 import { setting } from "./settings/current";
-import { sameGame } from "./titles";
+import { healVerdict, isOwnCollection } from "./heal-policy";
 
-const SHORTCUT_TYPE = 1073741824;
+export { healVerdict, isOwnCollection, type HealVerdict } from "./heal-policy";
+
 const PACE_MS = 100;
 /** Guardrail 26: removals per start (paced); the rest are taken at the next start. */
 export const MAX_REMOVALS = 1000;
-
-export type HealVerdict = "remove" | "not-in-library" | "not-shortcut" | "played" | "renamed" | "user-collection";
-
-interface OverviewLike {
-    app_type?: number;
-    display_name?: string;
-    minutes_playtime_forever?: number | string;
-    rt_last_time_played?: number;
-}
-
-/** What to do with one candidate (pure). `inUserCollection`: the shortcut sits in a collection the user made (or Favorites). */
-export function healVerdict(c: Pick<HealCandidate, "title" | "recorded_title">, overview: OverviewLike | undefined, inUserCollection: boolean): HealVerdict {
-    if (!overview) return "not-in-library";
-    if (overview.app_type !== SHORTCUT_TYPE) return "not-shortcut";
-    if ((Number(overview.minutes_playtime_forever) || 0) > 0 || (Number(overview.rt_last_time_played) || 0) > 0) return "played";
-    const name = overview.display_name ?? c.title;
-    const recorded = c.recorded_title || c.title;
-    if (recorded && name && !sameGame(name, recorded)) return "renamed";
-    if (inUserCollection) return "user-collection";
-    return "remove";
-}
-
-/** Is this collection one this plugin made? Its recorded id, or the "<store> (Third Party)" name only this plugin uses (pure). */
-export function isOwnCollection(c: { id?: string; displayName?: string }, ownIds: Set<string>): boolean {
-    return (typeof c?.id === "string" && ownIds.has(c.id)) || (typeof c?.displayName === "string" && / \(Third Party\)$/.test(c.displayName));
-}
 
 /** appid -> in a user's own collection (Favorites included, dynamic ones not), or undefined when the collections cannot be read. */
 function userCollectionMembers(): Set<number> | undefined {
@@ -72,17 +47,27 @@ function userCollectionMembers(): Set<number> | undefined {
  * start-up heal and the sync's "uninstalled" removal both go through it (ADR-0118). `tag` names the log line. Never throws.
  */
 export async function removeGuarded(candidates: HealCandidate[], tag: "heal" | "sync"): Promise<number> {
+    return (await removeWithGuards(candidates, tag)).removed;
+}
+
+interface Outcome {
+    removed: number;
+    /** Every candidate was decided (removed, or kept for a reason the user gave): nothing is left for a later start. */
+    complete: boolean;
+}
+
+async function removeWithGuards(candidates: HealCandidate[], tag: "heal" | "sync"): Promise<Outcome> {
     try {
-        if (candidates.length === 0) return 0;
+        if (candidates.length === 0) return { removed: 0, complete: true };
         const apps = (window as any).SteamClient?.Apps;
         if (typeof apps?.RemoveShortcut !== "function") {
             logger.warn(`[${tag}] candidates=${candidates.length} removed=0 reason=no-remove-api`);
-            return 0;
+            return { removed: 0, complete: false };
         }
         const members = userCollectionMembers();
         if (!members) {
             logger.warn(`[${tag}] candidates=${candidates.length} removed=0 reason=collections-unreadable (nothing is removed without them)`);
-            return 0;
+            return { removed: 0, complete: false };
         }
         const kept: Record<string, number> = {};
         const go: HealCandidate[] = [];
@@ -96,14 +81,14 @@ export async function removeGuarded(candidates: HealCandidate[], tag: "heal" | "
         const keptText = Object.keys(kept).sort().map((k) => `${k}=${kept[k]}`).join(" ") || "none";
         if (go.length === 0) {
             logger.note(`[${tag}] candidates=${candidates.length} removed=0 kept (${keptText})`);
-            return 0;
+            return { removed: 0, complete: true };
         }
         const later = go.length > MAX_REMOVALS ? go.length - MAX_REMOVALS : 0;
         if (later > 0) go.length = MAX_REMOVALS;
         const backup = await backend.storeHealBackup(go).catch(() => undefined);
         if (backup?.ok !== true) {
             logger.warn(`[${tag}] candidates=${candidates.length} removed=0 reason=backup-failed kept (${keptText})`);
-            return 0;
+            return { removed: 0, complete: false };
         }
         let removed = 0;
         let failed = 0;
@@ -123,27 +108,57 @@ export async function removeGuarded(candidates: HealCandidate[], tag: "heal" | "
             await new Promise((r) => setTimeout(r, PACE_MS));
         }
         logger.note(`[${tag}] candidates=${candidates.length} removed=${removed} failed=${failed} kept (${keptText})${later > 0 ? ` next-start=${later}` : ""} backup=removed_shortcuts.json`);
-        return removed;
+        return { removed, complete: later === 0 && failed === 0 };
     } catch (err) {
         logger.warn(`[${tag}] removal stopped:`, err);
-        return 0;
+        return { removed: 0, complete: false };
     }
 }
 
+/**
+ * The heal's version. It runs once per version: when it finished cleanly, the backend records this number
+ * (heal_state.json in the plugin's own folder) and later starts skip it, with no scan at all. A release that needs another
+ * pass raises the number. A run that could not finish (the Xbox scan failed, the collections could not be read, the backup
+ * failed, the per-start cap) records nothing, so the next start tries again.
+ */
+export const HEAL_VERSION = 1;
+
 let ran = false;
 
-/** Once per start, after Steam's collections loaded. Never throws. */
+/** Once per heal version (and at most once per start), after Steam's collections loaded. Never throws. */
 export async function runHeal(): Promise<number> {
     if (ran) return 0;
     ran = true;
     try {
-        const plan = await backend.storeHealPlan().catch(() => undefined);
-        const candidates = Array.isArray(plan?.candidates) ? plan!.candidates! : [];
-        if (candidates.length === 0) {
-            if (plan?.reason) logger.note(`[heal] nothing to do reason=${plan.reason}`);
+        const state = await backend.storeHealState().catch(() => undefined);
+        if (!state) {
+            logger.warn("[heal] state not read: not run, tried again next start");
             return 0;
         }
-        return await removeGuarded(candidates, "heal");
+        const done = Number(state.version) || 0;
+        if (done >= HEAL_VERSION) {
+            logger.note(`[heal] done before (version ${done}): not run`);
+            return 0;
+        }
+        const plan = await backend.storeHealPlan().catch(() => undefined);
+        if (!plan) {
+            logger.warn("[heal] no plan from the backend: tried again next start");
+            return 0;
+        }
+        const candidates = Array.isArray(plan.candidates) ? plan.candidates : [];
+        // a failed Xbox read proves nothing: the next start tries again; off Windows there is nothing to heal (recorded)
+        let outcome: Outcome;
+        if (plan.reason === "xbox-scan-failed") outcome = { removed: 0, complete: false };
+        else if (candidates.length === 0) outcome = { removed: 0, complete: true };
+        else outcome = await removeWithGuards(candidates, "heal");
+        const why = plan.reason ? ` reason=${plan.reason}` : "";
+        if (outcome.complete) {
+            const ok = (await backend.storeHealDone(HEAL_VERSION, outcome.removed).catch(() => undefined))?.ok === true;
+            logger.note(`[heal] version ${HEAL_VERSION} complete removed=${outcome.removed}${why} recorded=${ok}`);
+        } else {
+            logger.note(`[heal] version ${HEAL_VERSION} not complete${why}: tried again next start`);
+        }
+        return outcome.removed;
     } catch (err) {
         logger.warn("[heal] stopped:", err);
         return 0;
