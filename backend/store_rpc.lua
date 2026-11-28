@@ -52,6 +52,26 @@ RPC.StoreAutoAdded = method("StoreAutoAdded", function(data)
   return { ok = require("auto_added_store").record(data.kind, data.key, data.appid, data.title) }
 end)
 
+--- { appid, kind, key, by }: ADR-0117, a user's own shortcut matches a store game (by name or a launch link): link it, so
+--- its Game Info, art and achievements come from that store. The shortcut is not changed.
+RPC.StoreLinkShortcut = method("StoreLinkShortcut", function(data)
+  local ok = require("shortcut_links").link(tonumber(data.appid), tostring(data.kind or ""), tostring(data.key or ""), tostring(data.by or "name"))
+  logger:info(string.format("[store:%s] linked a user shortcut appid=%s by=%s ok=%s", tostring(data.kind), tostring(tonumber(data.appid)), tostring(data.by or "name"), tostring(ok)))
+  return { ok = ok }
+end)
+
+--- {}: ADR-0118, the shortcuts this plugin made for Xbox games that are not installed (store_service.heal_plan).
+RPC.StoreHealPlan = method("StoreHealPlan", function(_)
+  return store_service.heal_plan()
+end)
+
+--- { entries }: ADR-0118, the heal's records, written before anything is removed (heal_backup). { ok }.
+RPC.StoreHealBackup = method("StoreHealBackup", function(data)
+  local ok = require("heal_backup").append(type(data.entries) == "table" and data.entries or {})
+  if not ok then logger:warn("[heal] backup write ok=false: nothing is removed this start") end
+  return { ok = ok }
+end)
+
 --- { appid }: the plugin removed a shortcut it made ("Installed games only"): it leaves the made-by-this-plugin list.
 RPC.StoreShortcutRemoved = method("StoreShortcutRemoved", function(data)
   return { ok = require("auto_added_store").forget_made(tonumber(data.appid)) }
@@ -224,12 +244,7 @@ RPC.StoreInstallAction = method("StoreInstallAction", function(data)
   return { ok = started == true, via = via, kind = act.kind }
 end)
 
---- {}: the Xbox PC games the player owns, not installed and not in the library yet (Tier 2, store_service.owned_xbox).
-RPC.StoreOwnedXbox = method("StoreOwnedXbox", function(_)
-  local res = store_service.owned_xbox({})
-  if type(res) == "table" then store_service.tag_noise(res.games) end
-  return res
-end)
+-- ADR-0118: no RPC reads an account's owned games (StoreOwnedXbox is gone): installed games only.
 
 --- { appid }: Phase 8 (EXPERIMENTAL) GOG unlocks from Galaxy's database (store_service.gog_achievements).
 RPC.StoreGogAchievements = method("StoreGogAchievements", function(data)

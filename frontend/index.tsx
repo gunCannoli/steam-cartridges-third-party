@@ -47,8 +47,8 @@ function SettingsPointer() {
             <div>Third Party has its own settings: Millennium's plugin list › Steam Cartridges: Third Party.</div>
             {old && (
                 <div style={{ color: '#ffc82c', marginTop: 4 }}>
-                    This Steam Cartridges is too old for Third Party (needs 0.7.4-beta or newer): owned games are not added and
-                    nothing is greyed out until it is updated.
+                    This Steam Cartridges is older than 0.7.4-beta: Third Party works with it, and 0.7.6-beta or newer is
+                    recommended.
                 </div>
             )}
         </div>
@@ -98,7 +98,7 @@ function noteCoreCompat(api: any): void {
     compatSaid = true;
     const v = api?.version;
     if (coreTooOld(v)) {
-        logger.warn(`[core] api=${String(v).slice(0, 12)} supported=false need=1.3.0 (steam-cartridges 0.7.4-beta+): owned Xbox games are not added, nothing is greyed out, the settings pointer shows an update note`);
+        logger.note(`[core] api=${String(v).slice(0, 12)} supported=true older=true (installed games only since 0.3.0: nothing needs api 1.3.0; steam-cartridges 0.7.6-beta+ recommended)`);
     } else {
         logger.note(`[core] api=${String(v ?? 'unknown').slice(0, 12)} supported=true install-state=${typeof api?.reportInstallState === 'function'} forget=${typeof api?.forgetGame === 'function'}`);
     }
@@ -168,8 +168,8 @@ async function start(): Promise<void> {
     });
     onSettingChange((key) => {
         logSettingsChanged();
-        if (key === 'autoAddEpicGames' || key === 'autoAddInstalled' || key === 'installedOnly' || key === 'taggedCopies') void runSync();
-        if (key === 'services' || key === 'installedOnly' || key === 'hideNoise' || key === 'skipOnSteam' || key === 'fillFromSources') storesChanged();
+        if (key === 'autoAddEpicGames' || key === 'autoAddInstalled' || key === 'enhanceOwnShortcuts') void runSync();
+        if (key === 'services' || key === 'hideNoise' || key === 'skipOnSteam' || key === 'fillFromSources') storesChanged();
     });
     withCore((api) => {
         noteCoreCompat(api);

@@ -1,5 +1,5 @@
 --- Achievement icons this plugin fixed (cropped to Steam's square) and the ones it checked and found square, per shortcut:
---- <data folder>/third_party_icons/ach_<appid>.json, { [https url] = "ok" | "data:image/jpeg;base64,..." }. The frontend asks
+--- <data folder>/third_party_icons/ach_<appid>.json, { [https url] = "ok" | "x" | "data:image/jpeg;base64,..." }. The frontend asks
 --- before downloading an image, so each icon is fetched once, ever (a push every start would otherwise fetch them all again).
 
 local json = require("json")
@@ -23,7 +23,7 @@ local function file(appid) return dir() .. "/ach_" .. math.floor(tonumber(appid)
 --- An entry the cache may hold (pure).
 function M.valid(url, value)
   if type(url) ~= "string" or not url:match("^https://") or #url > 600 then return false end
-  if value == "ok" then return true end
+  if value == "ok" or value == "x" then return true end -- "x" (0.3.0): could not be read, never downloaded again
   return type(value) == "string" and #value <= M.MAX_VALUE and value:match("^data:image/jpeg;base64,[%w%+/=]+$") ~= nil
 end
 

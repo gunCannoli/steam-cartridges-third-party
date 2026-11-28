@@ -5,8 +5,10 @@
 //    kept the store's own icon (`kept`).
 // 2. Those icons are fixed here: Steam draws an achievement in a square (184 px), a store's may be wider (Xbox sends many at
 //    1920x1080), which Steam would stretch or squeeze. An icon that is not about square is cut to its centre square (what does not
-//    fit is cut away, nothing stretched), made 128 px and sent as a data: URL. Each result is remembered on disk (backend
-//    icon_cache), so an image is downloaded once, ever; the set is pushed once more with the fixed icons.
+//    fit is cut away, nothing stretched); every icon, square or not, is made 128 px and sent as a data: URL (0.3.0: a square
+//    1080 px Xbox picture is still megabytes, and Steam and Steam Cartridges would fetch it at every start; 8thhood 2026-11-28).
+//    Each result is remembered on disk (backend icon_cache), an icon that cannot be read too ("x"), so an image is downloaded
+//    once, ever; the set is pushed once more with the fixed icons.
 import { backend } from "./backend";
 import { logger } from "./logger";
 
@@ -27,6 +29,13 @@ export interface AchSet {
 }
 
 const SIZE = 128;
+/** The cache's mark for an icon that could not be read (backend icon_cache accepts it): never downloaded again. */
+export const UNREADABLE = "x";
+
+/** Does the cache already answer for this icon? A data: URL or "x"; 0.2.x's "ok" (square, kept full size) is done again. Pure. */
+export function cacheAnswers(value: string | undefined): boolean {
+    return typeof value === "string" && (value === UNREADABLE || value.startsWith("data:"));
+}
 /** An icon whose sides differ by no more than this share is left alone. */
 const SQUARE_TOLERANCE = 0.06;
 const POOL = 4;
@@ -50,7 +59,7 @@ export function applyCache(set: AchSet, cache: Record<string, string>): AchSet {
     };
 }
 
-/** One icon: "ok" (square enough), a cropped data: URL, or undefined (could not be read: left as it is). */
+/** One icon: a 128 px data: URL (its centre square), "x" (could not be read: left as it is, never asked again), or undefined (timed out). */
 async function fix(url: string): Promise<string | undefined> {
     try {
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -63,18 +72,19 @@ async function fix(url: string): Promise<string | undefined> {
         });
         const w = img.naturalWidth;
         const h = img.naturalHeight;
-        if (isSquareEnough(w, h)) return "ok";
-        const { sx, sy, side } = centreSquare(w, h);
+        if (!(w > 0 && h > 0)) return UNREADABLE;
+        const { sx, sy, side } = isSquareEnough(w, h) ? { sx: 0, sy: 0, side: Math.min(w, h) } : centreSquare(w, h);
         const canvas = document.createElement("canvas");
         canvas.width = SIZE;
         canvas.height = SIZE;
         const ctx = canvas.getContext("2d");
-        if (!ctx) return undefined;
+        if (!ctx) return UNREADABLE;
         ctx.drawImage(img, sx, sy, side, side, 0, 0, SIZE, SIZE);
         const data = canvas.toDataURL("image/jpeg", 0.85);
-        return data.startsWith("data:image/jpeg;base64,") ? data : undefined;
-    } catch {
-        return undefined; // a tainted canvas (no CORS), a dead link: the original icon stays
+        return data.startsWith("data:image/jpeg;base64,") ? data : UNREADABLE;
+    } catch (err) {
+        // a tainted canvas (no CORS), a dead link: the original icon stays, never asked again; a timeout is asked next start
+        return (err as Error)?.message === "timeout" ? undefined : UNREADABLE;
     }
 }
 
@@ -87,7 +97,7 @@ async function fixIcons(core: CoreSetApi, providerId: string, appid: number, set
     let fromCache = 0;
     for (const a of set.achievements) {
         if (!kept.includes(String(a.id)) || typeof a.icon !== "string" || !a.icon.startsWith("https://")) continue;
-        if (cache[a.icon] !== undefined) fromCache++;
+        if (cacheAnswers(cache[a.icon])) fromCache++;
         else todo.add(a.icon);
     }
     const urls = [...todo];
@@ -102,11 +112,12 @@ async function fixIcons(core: CoreSetApi, providerId: string, appid: number, set
             }
         }),
     );
-    const cropped = Object.values(fresh).filter((v) => v !== "ok").length;
+    const cropped = Object.values(fresh).filter((v) => v.startsWith("data:")).length;
+    const unreadable = Object.values(fresh).filter((v) => v === UNREADABLE).length;
     if (Object.keys(fresh).length > 0) await backend.storeIconCachePut(appid, fresh).catch(() => undefined);
-    logger.note(`[icons] ${appid}: store icons kept=${kept.length} checked=${urls.length} cropped=${cropped} unreadable=${urls.length - Object.keys(fresh).length} cached=${fromCache}`);
+    logger.note(`[icons] ${appid}: store icons kept=${kept.length} checked=${urls.length} made-128px=${cropped} unreadable=${unreadable} timed-out=${urls.length - cropped - unreadable} cached=${fromCache}`);
     const all = { ...cache, ...fresh };
-    if (Object.values(fresh).some((v) => v !== "ok")) await core.reportAchievementSet?.(appid, applyCache(set, all), { providerId }).catch(() => undefined);
+    if (Object.values(fresh).some((v) => v.startsWith("data:"))) await core.reportAchievementSet?.(appid, applyCache(set, all), { providerId }).catch(() => undefined);
 }
 
 /** Push a player's achievement set (see the top of this file). Resolves to the core's answer for the first push. */

@@ -171,6 +171,12 @@ function startPoll(appid: number): void {
     activePolls.set(appid, timer);
 }
 
+/** ADR-0117: a user's own shortcut was just linked to a game of this store: push its achievements now. */
+export function pushLinked(store: string, appid: number): void {
+    if (!wired || !["gog", "ubisoft", "ea", "battlenet"].includes(store)) return;
+    void pushMore(wired.core, wired.providerId, store as AchievementStore, appid >>> 0);
+}
+
 /** A store sign-in just finished: push that store's achievements now (settings panel). */
 export function storeSignedIn(store: AchievementStore): void {
     if (wired) void pushMore(wired.core, wired.providerId, store);

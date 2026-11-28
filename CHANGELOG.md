@@ -5,9 +5,38 @@ All notable changes to **Steam Cartridges: Third Party**. Format follows
 
 ## [Unreleased]
 
+## [0.3.0-beta] - 2026-11-28
+
+Works with Steam Cartridges 0.7.3-beta and newer; **0.7.6-beta or newer is recommended** (0.7.4-beta and 0.7.5-beta download
+the full-size Xbox achievement art at every start).
+
+### Changed
+
+- **Installed games only.** The plugin adds and manages only games installed on this PC. It no longer reads the games
+  your Xbox account owns, and adds nothing greyed out. A shortcut it made for a game you uninstall leaves the library
+  (only one it made; yours are never touched).
+- **The library heals itself.** At start, the plugin removes the greyed-out Xbox shortcuts that earlier versions added
+  for games you own but never installed (with Game Pass, often hundreds), and its own Xbox shortcuts whose game is no
+  longer installed. Only shortcuts it made itself and that you never touched: a game you played, renamed, made a favourite
+  or put in a collection of your own stays. Nothing needs deleting by hand. Each removed shortcut is written to
+  `removed_shortcuts.json` in the plugin's data folder first, so it can be put back.
+- **Achievement icons are made small once:** every store icon is turned into a 128 px picture, square ones too (a
+  square Xbox picture is still megabytes), and kept. An icon that cannot be read is remembered and never downloaded again.
+
+- **Your own shortcut gets the store's data instead of a second one.** If you already have a shortcut for a store game,
+  matched by its name or by what it starts (such as an Xbox `ms-xbl-` link), the plugin adds that game's achievements,
+  Game Info and artwork to your shortcut. Its name, target, collection and install state stay as they are, and no
+  "Game (Xbox)" copy is made. A game you have no shortcut for is added as before. The option is called "Add store data
+  to my own shortcuts" (on). Copies that 0.2.1-beta already made stay until you delete them.
+
+### Removed
+
+- The "Installed games only" toggle (it is always on now), and adding owned Xbox games greyed out.
+
 ## [0.2.1-beta] - 2026-11-27
 
-Still requires Steam Cartridges 0.7.4-beta or newer.
+Fixes from the first testers' reports. Still requires Steam Cartridges 0.7.4-beta or newer. (0.2.0-beta was withdrawn; its
+changes are listed here.)
 
 ### Added
 
@@ -15,6 +44,17 @@ Still requires Steam Cartridges 0.7.4-beta or newer.
   another tool made), the plugin adds its own second shortcut, named like "Forza Horizon 4 (Xbox)", which gets the
   store's achievements, Game Info and artwork. Your shortcut is never changed; delete whichever one you don't want, and a
   deleted copy is not added again. Turn it off with "Add a store copy next to my own shortcuts".
+- **More in the log file**, so the next report shows where things stop:
+  - every sign-in step (Xbox, GOG, Ubisoft, Exophase) with its status and reason code;
+  - what each sign-in dialog showed;
+  - how long opening the settings took, and what it found;
+  - each shortcut added or removed, by appid;
+  - why games were skipped (counts);
+  - which collection was used;
+  - the Steam Cartridges version and whether it is supported;
+  - where each game's achievements came from.
+
+  Still no passwords, tokens, account ids, names or folder paths.
 
 ### Changed
 
@@ -22,13 +62,6 @@ Still requires Steam Cartridges 0.7.4-beta or newer.
   the first start after updating, it moves its files and sign-ins there from Steam Cartridges' folder, so you stay
   signed in. Steam Cartridges' own settings and keys are not touched. If the move cannot finish, nothing is lost: the
   plugin keeps reading the old place and tries again on the next start.
-
-## [0.2.0-beta] - 2026-11-27
-
-Fixes from the first testers' reports. Still requires Steam Cartridges 0.7.4-beta or newer.
-
-### Changed
-
 - **Games you already have are left alone.** "Installed games only" removes, and greying out marks, only shortcuts this
   plugin made. A shortcut you made yourself, or through another tool (Playnite, a script, a different launcher link), is
   never removed or greyed out; it still gets its achievements when it is recognised.
@@ -52,20 +85,6 @@ Fixes from the first testers' reports. Still requires Steam Cartridges 0.7.4-bet
   installed through it).
 - **Xbox Insider Hub** and other Xbox apps were added as games with "Hide demos and software" on.
 - The Xbox sign-in's normal "waiting for you" answers are no longer logged as failed network calls.
-
-### Added
-
-- **More in the log file**, so the next report shows where things stop:
-  - every sign-in step (Xbox, GOG, Ubisoft, Exophase) with its status and reason code;
-  - what each sign-in dialog showed;
-  - how long opening the settings took, and what it found;
-  - each shortcut added or removed, by appid;
-  - why games were skipped (counts);
-  - which collection was used;
-  - the Steam Cartridges version and whether it is supported;
-  - where each game's achievements came from.
-
-  Still no passwords, tokens, account ids, names or folder paths.
 
 ## [0.1.0-beta] - 2026-11-27
 
@@ -97,5 +116,4 @@ The first public build. Requires Steam Cartridges 0.7.4-beta or newer. Windows o
 
 [Unreleased]: https://github.com/gunCannoli/steam-cartridges-third-party/compare/v0.2.1-beta...HEAD
 [0.2.1-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.2.1-beta
-[0.2.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.2.0-beta
 [0.1.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.1.0-beta

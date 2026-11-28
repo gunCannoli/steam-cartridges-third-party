@@ -82,6 +82,22 @@ function M.is_made(appid)
   return n ~= nil and load().made[tostring(math.floor(n))] ~= nil
 end
 
+--- The store kind this plugin made the shortcut for ("xbox", "xboxowned", ...), or nil when it did not make it.
+function M.made_kind(appid)
+  local n = tonumber(appid)
+  return n ~= nil and load().made[tostring(math.floor(n))] or nil
+end
+
+--- The recorded game key ("<kind>:<id>") whose shortcut has this appid, or nil (pruned, or never recorded).
+function M.key_of(appid)
+  local n = tonumber(appid)
+  if not n then return nil end
+  for k, v in pairs(load().games) do
+    if type(v) == "table" and tonumber(v.appid) == n then return k, v end
+  end
+  return nil
+end
+
 --- The shortcut is gone (removed by the plugin): drop it from `made`.
 function M.forget_made(appid)
   local n = tonumber(appid)

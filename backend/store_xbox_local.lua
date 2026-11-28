@@ -106,9 +106,15 @@ end
 
 --- Every installed Xbox Live game: a package with an Xbox game config, or an `xboxliveapp-` protocol in its manifest.
 --- Registry and disk only. { { pfn, full_name, root, title_id?, store_id?, app_id, executable?, title?, via = "config" | "protocol" } }
+--- How many app packages the last scan read from the registry (0.3.0): 0 means the registry read failed (Windows always lists
+--- dozens), so an empty game list proves nothing. The self-heal (store_service.heal_plan) acts only after a read that worked.
+M.last_packages = nil
+
 function M.installed()
   local out = {}
-  for _, p in ipairs(M.parse_packages(run('reg query "' .. M.PACKAGES_KEY .. '" /s /v PackageRootFolder'))) do
+  local packages = M.parse_packages(run('reg query "' .. M.PACKAGES_KEY .. '" /s /v PackageRootFolder'))
+  M.last_packages = #packages
+  for _, p in ipairs(packages) do
     local title_id, store_id
     local services = M.parse_services_config(read(p.root .. "\\xboxservices.config")) -- os-ok
     if services then

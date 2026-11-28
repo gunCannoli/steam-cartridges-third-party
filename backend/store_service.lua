@@ -13,6 +13,7 @@
 local logger = require("logger")
 local store  = require("store_copies_store")
 local auto_added = require("auto_added_store")
+local links = require("shortcut_links")
 
 local M = {}
 
@@ -101,6 +102,8 @@ local function installed(fresh)
   installed_cache = {
     epic = okE and type(epic_games) == "table" and epic_games or {},
     xbox = okX and type(xbox_games) == "table" and xbox_games or {},
+    -- ADR-0118: a read that failed proves nothing is uninstalled (an empty registry answer reads as "no games")
+    read_ok = { epic = okE == true, xbox = okX == true and (tonumber(xbox_local().last_packages) or 0) > 0 },
   }
   announce("epic", true, #installed_cache.epic, okE)
   announce("xbox", true, #installed_cache.xbox, okX)
@@ -334,7 +337,7 @@ function M.installed_games(ctx)
   local left_alone = 0
 
   for _, e in ipairs(all_entries()) do
-    local c = M.detect(e)
+    local c = M.detect(e) or M.linked_copy(e)
     local name = e.appname or e.AppName or e.name
     if c then
       local key = (c.kind == "epic" and c.appName or c.pfn) or ""
@@ -347,7 +350,10 @@ function M.installed_games(ctx)
       local epic_app = epic_on and (epic_local().app_name_from_link(e.launch_options) or epic_local().app_name_from_link(e.exe)) or nil
       if epic_app and not installed_epic[epic_app] then
         if mine then
-          uninstalled.epic[#uninstalled.epic + 1] = { key = epic_app, appid = unsigned(e.appid), title = name or "" }
+          local _, rec = auto_added.key_of(unsigned(e.appid))
+          uninstalled.epic[#uninstalled.epic + 1] = { key = epic_app, appid = unsigned(e.appid), title = name or "",
+            recorded_title = type(rec) == "table" and rec.title or nil, exe = e.exe or "", start_dir = e.start_dir or "",
+            launch_options = e.launch_options or "" } -- ADR-0118: for the backup before removal
         else
           left_alone = left_alone + 1
         end
@@ -356,15 +362,24 @@ function M.installed_games(ctx)
       local xbox_pfn = M._xbox_pfn_of(e)
       if xbox_pfn and not installed_xbox[xbox_pfn] then
         if mine then
-          uninstalled.xbox[#uninstalled.xbox + 1] = { key = xbox_pfn, appid = unsigned(e.appid), title = name or "" }
+          local _, rec = auto_added.key_of(unsigned(e.appid))
+          uninstalled.xbox[#uninstalled.xbox + 1] = { key = xbox_pfn, appid = unsigned(e.appid), title = name or "",
+            recorded_title = type(rec) == "table" and rec.title or nil, exe = e.exe or "", start_dir = e.start_dir or "",
+            launch_options = e.launch_options or "" } -- ADR-0118: for the backup before removal
         else
           left_alone = left_alone + 1
         end
       end
     end
   end
-  local guard_line = string.format("[sync] not-installed shortcuts: ours epic=%d xbox=%d; not ours (left alone)=%d",
-    #uninstalled.epic, #uninstalled.xbox, left_alone)
+  -- ADR-0118: uninstalled shortcuts are removed now, so a store whose scan failed lists none (it would list every one of ours)
+  local read_ok = type(games.read_ok) == "table" and games.read_ok or {}
+  local unread = {}
+  for _, k in ipairs({ "epic", "xbox" }) do
+    if read_ok[k] ~= true and #uninstalled[k] > 0 then unread[#unread + 1] = k .. "=" .. #uninstalled[k]; uninstalled[k] = {} end
+  end
+  local guard_line = string.format("[sync] not-installed shortcuts: ours epic=%d xbox=%d; not ours (left alone)=%d%s",
+    #uninstalled.epic, #uninstalled.xbox, left_alone, #unread > 0 and ("; scan failed, none listed (" .. table.concat(unread, " ") .. ")") or "")
   if guard_line ~= guard_logged then guard_logged = guard_line; logger:info(guard_line) end
   -- The auto-add list forgets games that are gone, so a reinstall is added again (ADR-0070).
   local present = {}
@@ -402,7 +417,7 @@ function M.installed_games(ctx)
         present_m[g.key] = true
         local inLib, as = nil, nil
         for _, e in ipairs(all_entries()) do
-          if more.adapters[id].match(e, { g }) then inLib = unsigned(e.appid) break end
+          if M.more_match(id, e, { g }) then inLib = unsigned(e.appid) break end
         end
         if not inLib then inLib, as = in_library(id .. ":" .. g.key, g.title) end
         out[id][#out[id] + 1] = { key = g.key, title = g.title, inLibrary = inLib, inLibraryAs = as,
@@ -486,11 +501,56 @@ function M.copy_of(entry)
   local c = M.detect(entry)
   if c then return c end
   if type(entry) ~= "table" then return nil end
+  local linked = M.linked_copy(entry)
+  if linked then return linked end
   local pfn = xbox_local().pfn_from_install_uri(entry.launch_options)
   if not pfn then return nil end
   local known = store.lookup("xbox:" .. pfn) or {}
   return { kind = "xbox", title = known.title or entry.appname or entry.AppName or entry.name, pfn = pfn,
     titleId = known.titleId, storeId = known.storeId, via = "store-link" }
+end
+
+--- ADR-0117: the Xbox or Epic game a user's own shortcut was linked to (shortcut_links), as a copy for the push, or nil.
+--- The shortcut itself is never changed; only its Game Info, art and achievements come from the store.
+function M.linked_copy(entry)
+  local l = type(entry) == "table" and links.of(unsigned(entry.appid)) or nil
+  if not l then return nil end
+  local name = entry.appname or entry.AppName or entry.name
+  local games = installed()
+  if l.kind == "xbox" then
+    for _, x in ipairs(games.xbox) do
+      if x.pfn == l.key then
+        return { kind = "xbox", title = x.title, pfn = x.pfn, titleId = x.title_id, storeId = x.store_id, via = "linked" }
+      end
+    end
+    -- owned, not installed: the ids the owned list remembered
+    local known = store.lookup("xbox:" .. l.key) or {}
+    return { kind = "xbox", title = known.title or name, pfn = l.key, titleId = known.titleId, storeId = known.storeId, via = "linked" }
+  elseif l.kind == "epic" then
+    for _, g in ipairs(games.epic) do
+      if g.app_name == l.key then
+        return { kind = "epic", title = g.title, namespace = g.namespace, itemId = g.item_id, appName = g.app_name, via = "linked" }
+      end
+    end
+  end
+  return nil
+end
+
+--- ADR-0117: the more-stores game behind a shortcut: the store's own match (its launch link or install folder), else the game
+--- a user's own shortcut was linked to. g, via | nil.
+function M.more_match(id, entry, games)
+  local more = M.deps.more_local or require("store_more_local")
+  local a = more.adapters[id]
+  if not a or type(entry) ~= "table" then return nil end
+  local g, via = a.match(entry, games)
+  if g then return g, via end
+  local l = links.of(unsigned(entry.appid))
+  if l and l.kind == id then
+    for _, x in ipairs(games or {}) do
+      if x.key == l.key then return x, "linked" end
+    end
+  end
+  return nil
 end
 
 --- What Install does for a shortcut whose store game is not installed (ADR-0107): { kind, key, uri } or nil.
@@ -538,6 +598,7 @@ local owned_cache = nil -- { at, titles }
 local owned_logged = nil
 function M._reset_owned() owned_cache = nil; owned_logged = nil end
 
+-- ADR-0118: unreachable since 0.3.0 (no RPC calls it; installed games only). Kept as tested library code, not a feature.
 function M.owned_xbox(_ctx)
   local live = M.deps.xbox_live or require("xbox_live")
   local t_now = (M.deps.now or os.time)()
@@ -567,11 +628,14 @@ function M.owned_xbox(_ctx)
   for _, e in ipairs(all_entries()) do
     local pfn = xbox_pfn_of(e)
     if pfn then have[pfn:lower()] = true end
+    local l = links.of(unsigned(e.appid))
+    if l and l.kind == "xbox" then have[l.key:lower()] = true end
     local name = e.appname or e.AppName or e.name
+    local mine = { appid = unsigned(e.appid), name = tostring(name or "") }
     for _, n in ipairs({ M.norm_title(name), M.loose_title(name) }) do
-      if n ~= "" and not by_title[n] then by_title[n] = tostring(name or "") end
+      if n ~= "" and not by_title[n] then by_title[n] = mine end
     end
-    for _, hex in ipairs(M.xbox_title_ids_in(tostring(e.exe or "") .. " " .. tostring(e.launch_options or ""))) do title_ids[hex] = tostring(name or "") end
+    for _, hex in ipairs(M.xbox_title_ids_in(tostring(e.exe or "") .. " " .. tostring(e.launch_options or ""))) do title_ids[hex] = mine end
   end
   local out, skipped = {}, { have = 0, invalid = 0, named = 0, lapsed = 0, linked = 0 }
   local pass, pass_field, played_field = 0, 0, 0
@@ -585,17 +649,18 @@ function M.owned_xbox(_ctx)
     elseif not spec then skipped.invalid = skipped.invalid + 1
     elseif lapsed then skipped.lapsed = skipped.lapsed + 1
     else
-      -- ADR-0116: the user's own shortcut for it (by name, or one that starts it through ms-xbl-) stays as it is; the game
-      -- is still offered, with that shortcut's name, so the frontend can add a tagged copy ("Name (Xbox)") beside it
-      local as = t.name ~= "" and (by_title[M.norm_title(t.name)] or (M.loose_title(t.name) ~= "" and by_title[M.loose_title(t.name)])) or nil
-      local by = as and "name" or nil
-      if not as then
-        as = title_ids[string.format("%x", tonumber(t.titleId) or -1)]
-        by = as and "title-id" or nil
+      -- ADR-0117: the user's own shortcut for it (by name, or one that starts it through ms-xbl-) is offered with its appid,
+      -- so the frontend links it and adds the game's data to it; no second shortcut is made
+      local mine = t.name ~= "" and (by_title[M.norm_title(t.name)] or (M.loose_title(t.name) ~= "" and by_title[M.loose_title(t.name)])) or nil
+      local by = mine and "name" or nil
+      if not mine then
+        mine = title_ids[string.format("%x", tonumber(t.titleId) or -1)]
+        by = mine and "title-id" or nil
       end
       if by == "name" then skipped.named = skipped.named + 1 elseif by == "title-id" then skipped.linked = skipped.linked + 1 end
       out[#out + 1] = { key = t.pfn, title = t.name ~= "" and t.name or t.pfn, titleId = t.titleId, launch = spec,
-        autoAdded = auto_added.has("xboxowned", t.pfn) or auto_added.has("xbox", t.pfn), inLibraryAs = as, matchedBy = by }
+        autoAdded = auto_added.has("xboxowned", t.pfn) or auto_added.has("xbox", t.pfn),
+        inLibrary = mine and mine.appid or nil, inLibraryAs = mine and mine.name or nil, matchedBy = by }
     end
   end
   -- pass-field / played-field: how many titles carried titlehub's gamePass and lastTimePlayed (0 would mean the filter has nothing to read)
@@ -607,6 +672,56 @@ end
 
 --- The shortcuts auto-add (or the panel's Add) made for one store that are still in the library: { { appid, title } }.
 --- ADR-0109: the panel offers to remove the Epic ones after the hand-over. shortcuts.vdf and auto_added.json only.
+--- 0.3.0 self-heal (ADR-0118): the shortcuts this plugin made for Xbox games that are not installed on this PC: the owned games
+--- 0.2.x added greyed out ("xboxowned", up to hundreds with a subscription) and installed ones uninstalled since. Third Party
+--- now manages installed games only, so these are taken out of the library again, and only these:
+---   1. this plugin recorded making the shortcut (auto_added `made`), as an Xbox kind;
+---   2. the shortcut still starts an Xbox package (its Store or shell:AppsFolder link names a package family);
+---   3. when a record names the game, it is that same package (a reused appid is never taken for ours);
+---   4. that package is not installed, by a registry read that worked (an empty or failed read heals nothing);
+---   5. Windows only (no Xbox app elsewhere).
+--- The frontend adds the signs of a user's own use (played, renamed, favourite, their own collection) before removing one.
+--- { candidates = { { appid, kind, key, title, recorded_title, exe, start_dir, launch_options } }, reason? }. Local data only.
+function M.heal_plan()
+  if not on_windows() then return { candidates = {}, reason = "not-windows" } end
+  local xl = xbox_local()
+  local okX, games = pcall(function() return xl.installed() end)
+  if not okX or type(games) ~= "table" or (tonumber(xl.last_packages) or 0) == 0 then
+    return { candidates = {}, reason = "xbox-scan-failed" }
+  end
+  local installed_pfn = {}
+  for _, g in ipairs(games) do if g.pfn then installed_pfn[g.pfn:lower()] = true end end
+  local out, counts = {}, { made = 0, installed = 0, no_link = 0, other_kind = 0, key_mismatch = 0 }
+  for _, e in ipairs(all_entries()) do
+    local appid = unsigned(e.appid)
+    local kind = auto_added.made_kind(appid)
+    if kind then
+      counts.made = counts.made + 1
+      if kind ~= "xbox" and kind ~= "xboxowned" then
+        counts.other_kind = counts.other_kind + 1
+      else
+        local pfn = xbox_pfn_of(e)
+        local key, rec = auto_added.key_of(appid)
+        local rec_pfn = key and key:match("^xbox%a*:(.+)$") or nil
+        if not pfn then
+          counts.no_link = counts.no_link + 1
+        elseif rec_pfn and rec_pfn:lower() ~= pfn:lower() then
+          counts.key_mismatch = counts.key_mismatch + 1
+        elseif installed_pfn[pfn:lower()] then
+          counts.installed = counts.installed + 1
+        else
+          out[#out + 1] = { appid = appid, kind = kind, key = pfn, title = e.appname or e.AppName or e.name or "",
+            recorded_title = type(rec) == "table" and rec.title or nil,
+            exe = e.exe or "", start_dir = e.start_dir or "", launch_options = e.launch_options or "" }
+        end
+      end
+    end
+  end
+  logger:info(string.format("[heal] plan: made=%d candidates=%d kept (installed=%d, no-xbox-link=%d, record-mismatch=%d, other-store=%d) packages=%d",
+    counts.made, #out, counts.installed, counts.no_link, counts.key_mismatch, counts.other_kind, tonumber(xl.last_packages) or 0))
+  return { candidates = out }
+end
+
 function M.added_shortcuts(kind)
   local present = {}
   for _, e in ipairs(all_entries()) do present[unsigned(e.appid)] = e end
@@ -784,7 +899,7 @@ function M.gog_achievements(appid)
   local e = entry_of(appid)
   if not e then return { reason = "no shortcut" } end
   local games = more.scan("gog")
-  local g = more.adapters.gog.match(e, games)
+  local g = M.more_match("gog", e, games)
   if not g then return { reason = "not a GOG game" } end
   -- Phase 11: signed in to GOG, the web API gives names, icons, rarity and unlocks; else Exophase if configured, else Galaxy's database (ids only)
   local web = M.deps.gog_web or require("gog_web")
@@ -863,7 +978,7 @@ function M.ubisoft_achievements(appid)
   local more = M.deps.more_local or require("store_more_local")
   local e = entry_of(appid)
   if not e then return { reason = "no shortcut" } end
-  local g = more.adapters.ubisoft.match(e, more.scan("ubisoft"))
+  local g = M.more_match("ubisoft", e, more.scan("ubisoft"))
   if not g then return { reason = "not a Ubisoft game" } end
   local web = M.deps.ubisoft_web or require("ubisoft_web")
   if web.status().signed_in then
@@ -890,7 +1005,7 @@ function M.ea_achievements(appid)
   local more = M.deps.more_local or require("store_more_local")
   local e = entry_of(appid)
   if not e then return { reason = "no shortcut" } end
-  local g = more.adapters.ea.match(e, more.scan("ea"))
+  local g = M.more_match("ea", e, more.scan("ea"))
   if not g then return { reason = "not an EA game" } end
   local exo = M.deps.exophase_web or require("exophase_web")
   if not exo.status().configured then return { reason = "exophase not configured" } end
@@ -904,7 +1019,7 @@ function M.battlenet_achievements(appid)
   local more = M.deps.more_local or require("store_more_local")
   local e = entry_of(appid)
   if not e then return { reason = "no shortcut" } end
-  local g = more.adapters.battlenet.match(e, more.scan("battlenet"))
+  local g = M.more_match("battlenet", e, more.scan("battlenet"))
   if not g then return { reason = "not a Battle.net game" } end
   local exo = M.deps.exophase_web or require("exophase_web")
   if not exo.status().configured then return { reason = "exophase not configured" } end
@@ -921,7 +1036,7 @@ function M.more_shortcuts(id)
   local out = {}
   if #games == 0 then return out end
   for _, e in ipairs(all_entries()) do
-    if more.adapters[id].match(e, games) then out[#out + 1] = unsigned(e.appid) end
+    if M.more_match(id, e, games) then out[#out + 1] = unsigned(e.appid) end
   end
   return out
 end
@@ -933,7 +1048,7 @@ function M.gog_shortcuts()
   local out = {}
   if #games == 0 then return out end
   for _, e in ipairs(all_entries()) do
-    if more.adapters.gog.match(e, games) then out[#out + 1] = unsigned(e.appid) end
+    if M.more_match("gog", e, games) then out[#out + 1] = unsigned(e.appid) end
   end
   return out
 end

@@ -1,6 +1,6 @@
 {
   "name": "steam-cartridges-third-party",
-  "version": "0.2.1-beta",
+  "version": "0.3.0-beta",
   "private": true,
   "description": "Installed games and achievements from Xbox, GOG, Ubisoft Connect, EA app, Rockstar and more, for Steam Cartridges.",
   "scripts": {

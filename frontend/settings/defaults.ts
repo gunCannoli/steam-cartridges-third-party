@@ -15,9 +15,8 @@ export const MORE_STORE_IDS = Object.keys(MORE_STORES) as MoreStoreId[];
 export interface ThirdPartySettings {
     services: { epicEnabled: boolean; xboxEnabled: boolean; rockstarEnabled?: boolean };
     /**
-     * "Auto add games" (one toggle for all stores): installed games get a shortcut in a collection named after the store, and
-     * games the player owns but never installed (Xbox, once signed in) are added greyed out for install. A game that is
-     * uninstalled or removed from the store keeps its shortcut, greyed out (the former `keepUninstalled`, now always).
+     * "Auto add games" (one toggle for all stores): installed games get a shortcut in a collection named after the store.
+     * ADR-0118: installed games only; a shortcut this plugin made whose game was uninstalled is removed again.
      */
     autoAddInstalled: boolean;
     /** The per-store auto-add switches below were folded into `autoAddInstalled` once (current.ts migrateAutoAdd). */
@@ -30,7 +29,7 @@ export interface ThirdPartySettings {
     moreStores: Partial<Record<MoreStoreId, { enabled?: boolean; autoAdd?: boolean }>>;
     autoAddEpicGames: boolean;
     autoAddXboxGames: boolean;
-    /** Only installed games: owned games that are not installed (a subscription lists hundreds) are not added greyed out. */
+    /** Retired (ADR-0118, 0.3.0): installed games only is always on and this setting is no longer read; kept so old configs load. */
     installedOnly: boolean;
     /** Leave out demos, trials, betas, soundtracks, tools and a store's own launcher. */
     hideNoise: boolean;
@@ -50,10 +49,11 @@ export interface ThirdPartySettings {
     /** ADR-0109: what this plugin pushed to steam-cartridges for Epic copies was forgotten once. */
     epicCopiesForgotten: boolean;
     /**
-     * ADR-0116: a store game the user already has a shortcut for (by name, or one that starts it another way) gets a second
-     * shortcut from this plugin, named "<title> (<store>)", carrying its achievements; the user's own stays as it is.
+     * ADR-0117: a store game the user already has a shortcut for (by its name, or one that starts it through a launch link)
+     * is not added again: the user's shortcut gets the game's achievements, Game Info and artwork, and is otherwise left as
+     * it is. 0.2.1's `taggedCopies` (a second "<title> (<store>)" shortcut) is retired and no longer read.
      */
-    taggedCopies: boolean;
+    enhanceOwnShortcuts: boolean;
     /** 0.2.0: store kind -> id of the Steam collection this plugin made for it (a user's own collection is never filled). */
     ownCollections: Record<string, string>;
 }
@@ -79,5 +79,5 @@ export const DEFAULTS: ThirdPartySettings = {
     epicHandedOver: false,
     epicCopiesForgotten: false,
     ownCollections: {},
-    taggedCopies: true,
+    enhanceOwnShortcuts: true,
 };

@@ -117,8 +117,23 @@ export const backend = {
   storeAutoAdded: (kind: string, key: string, appid: number, title: string) => callBackend<{ ok: boolean }>("StoreAutoAdded", { kind, key, appid, title }),
   /** The plugin removed a shortcut it made: it leaves the made-by-this-plugin list (auto_added_store.forget_made). */
   storeShortcutRemoved: (appid: number) => callBackend<{ ok: boolean }>("StoreShortcutRemoved", { appid }),
+  storeHealPlan: () => callBackend<{ candidates?: HealCandidate[]; reason?: string }>("StoreHealPlan", {}),
+  storeHealBackup: (entries: HealCandidate[]) => callBackend<{ ok: boolean }>("StoreHealBackup", { entries }),
+  /** ADR-0117: link a user's own shortcut to the store game it matches (its data then comes from that store). */
+  storeLinkShortcut: (appid: number, kind: string, key: string, by: string) => callBackend<{ ok: boolean }>("StoreLinkShortcut", { appid, kind, key, by }),
   /** ADR-0107: Install for a not-installed store game opens the store's page. */
   storeInstallAction: (appid: number) => callBackend<{ ok: boolean; via: string; kind?: string }>("StoreInstallAction", { appid }),
   /** Tier 2: the Xbox PC games the player owns, not installed and not in the library yet. */
-  storeOwnedXbox: () => callBackend<{ games: Array<InstalledStoreGame & { key: string; titleId?: string; autoAdded?: boolean; launch?: { exe: string; start_dir: string; launch_options: string } }>; signedIn: boolean; error?: string }>("StoreOwnedXbox"),
 };
+
+/** ADR-0118: a shortcut this plugin made for an Xbox game that is not installed (store_service.heal_plan). */
+export interface HealCandidate {
+  appid: number;
+  kind: string;
+  key: string;
+  title: string;
+  recorded_title?: string;
+  exe: string;
+  start_dir: string;
+  launch_options: string;
+}

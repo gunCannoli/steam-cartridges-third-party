@@ -1,6 +1,6 @@
 // Settings: Third-party stores (ADR-0056). Three sections:
 //   1. Third Party: general options ("Auto add games", mute, filtering, missing game info).
-//   2. Connected Stores: optional sign-ins & Exophase for achievements and owned games.
+//   2. Connected Stores: optional sign-ins & Exophase, for the achievements of installed games (ADR-0118: never owned games).
 //   3. Detected Games: one row per custom store with a clickable count pill (like steam-cartridges' Library Analytics).
 import { useEffect, useState } from "react";
 import { logger } from "../logger";
@@ -61,7 +61,7 @@ let opens = 0;
 
 /** Where each store's games come from: every store is read from this PC; Exophase only adds achievements to them. */
 const STORE_SOURCES: Record<string, string> = {
-    xbox: "Installed Xbox app games on this PC; owned ones too once signed in to Xbox",
+    xbox: "Installed Xbox app games on this PC",
     rockstar: "Games installed through the Rockstar Games Launcher on this PC",
     gog: "Games installed through GOG Galaxy on this PC",
     ubisoft: "Games installed through Ubisoft Connect on this PC",
@@ -129,11 +129,10 @@ export function ThirdPartySection() {
     const activeServices = services || DEFAULTS.services;
     const [autoAdd, setAutoAdd] = useSetting("autoAddInstalled");
     const [muteStores, setMuteStores] = useSetting("muteStoreNotifications");
-    const [installedOnly, setInstalledOnly] = useSetting("installedOnly");
     const [hideNoise, setHideNoise] = useSetting("hideNoise");
     const [skipOnSteam, setSkipOnSteam] = useSetting("skipOnSteam");
     const [fillFrom, setFillFrom] = useSetting("fillFromSources");
-    const [tagged, setTagged] = useSetting("taggedCopies");
+    const [enhanceOwn, setEnhanceOwn] = useSetting("enhanceOwnShortcuts");
     const [accounts, setAccounts] = useState<Accounts | null>(lastAccounts);
     const [detected, setDetected] = useState<DetectedStoreRow[] | null>(lastDetected);
 
@@ -161,7 +160,7 @@ export function ThirdPartySection() {
                     games: buildDetectedEntries(
                         asArray<InstalledStoreGame>((r as any)?.[id]),
                         asArray<UninstalledEntry>((r as any)?.uninstalled?.[id]),
-                        installedOnly === true,
+                        true, // ADR-0118: installed games only
                     ),
                 }));
                 lastDetected = rows;
@@ -175,7 +174,7 @@ export function ThirdPartySection() {
         opens++;
         if (opens <= 3 || opens % 10 === 0) logger.note(`[settings] panel opened n=${opens} cached-accounts=${lastAccounts !== null}`);
         refresh();
-    }, [installedOnly]);
+    }, []);
 
     const checking = accounts === null;
     const startSignIn = () => openXboxDialog(refresh);
@@ -225,7 +224,7 @@ export function ThirdPartySection() {
                     <>
                         <ToggleRow
                             label="Auto add games"
-                            description="Installed games join a collection per store; owned ones show greyed out"
+                            description="Installed games join a collection per store; a game you uninstall leaves the library"
                             value={autoAdd === true}
                             onChange={setAutoAdd}
                         />
@@ -236,22 +235,16 @@ export function ThirdPartySection() {
                             onChange={setMuteStores}
                         />
                         <ToggleRow
-                            label="Installed games only"
-                            description="Only manage installed games; hides greyed-out owned games and removes uninstalled ones"
-                            value={installedOnly === true}
-                            onChange={setInstalledOnly}
-                        />
-                        <ToggleRow
                             label="Hide demos and software"
                             description="Skips demos, trials, betas, soundtracks, tools and store launchers"
                             value={hideNoise !== false}
                             onChange={setHideNoise}
                         />
                         <ToggleRow
-                            label="Add a store copy next to my own shortcuts"
-                            description='A game you already have a shortcut for gets a second one, "Game (Xbox)", with its achievements. Yours is never changed; delete the one you do not want'
-                            value={tagged !== false}
-                            onChange={setTagged}
+                            label="Add store data to my own shortcuts"
+                            description="A store game you already made a shortcut for gets its achievements, Game Info and artwork on that shortcut. Its name, target and collection stay as they are"
+                            value={enhanceOwn !== false}
+                            onChange={setEnhanceOwn}
                         />
                         <ToggleRow
                             label="Skip games already on Steam"
@@ -292,7 +285,7 @@ export function ThirdPartySection() {
                             accounts?.xbox,
                             {
                                 synced: `${accounts?.xbox?.gamertag || "Signed in"}. Select to sign out`,
-                                out: exoOn ? "Optional — owned games & live sync (using Exophase for achievements)" : "Optional — owned games & achievements",
+                                out: exoOn ? "Optional — live sync for installed games (using Exophase for achievements)" : "Optional — achievements for installed games",
                             },
                             startSignIn,
                             signOut,

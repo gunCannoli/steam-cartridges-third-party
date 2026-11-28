@@ -18,18 +18,20 @@ launchers into Steam: installed games, their Game Info and artwork, and achievem
   - **Ubisoft Connect:** sign in to Ubisoft (experimental).
   - **EA app and Battle.net**, and a fallback for the others: a public [Exophase](https://www.exophase.com) profile name.
     No password, nothing expires.
-- **Uninstalled games stay greyed out** (optional), and **Install** opens the store's page.
-- **Your own shortcuts and collections are left alone:** only shortcuts this plugin added are greyed out or removed, and
+- **Installed games only:** a game you uninstall leaves the library again; nothing is added for games an account owns.
+  Since 0.3.0 the plugin also takes back the greyed-out Xbox shortcuts older versions added, when you never touched them
+  (each is listed in `removed_shortcuts.json` in its data folder first).
+- **Your own shortcuts and collections are left alone:** only shortcuts this plugin added are removed, and
   new games go into a collection it made ("Xbox (Third Party)" when you already have an "Xbox" collection).
-- **A store copy next to your own shortcut:** if you already made a shortcut for a store game, the plugin adds a second
-  one, "Game (Xbox)", with the store's achievements. Keep whichever you like; a deleted copy is not added again.
+- **Your own shortcut gets the store's data:** if you already made a shortcut for a store game, the plugin adds that
+  game's achievements, Game Info and artwork to it rather than making a second one. Your shortcut is not otherwise changed.
 
 Epic Games is off use plugin [steam-epic-games](https://github.com/k0d13/steam-epic-games)
 
 ## Install
 
 Requires [Millennium](https://steambrew.app) and [Steam Cartridges](https://github.com/gunCannoli/steam-cartridges)
-(0.7.4-beta or newer). This plugin does nothing on its own.
+(0.7.3-beta or newer; 0.7.6-beta or newer recommended). This plugin does nothing on its own.
 
 1. Download `steam-cartridges-third-party-<version>.zip` from the [latest release](../../releases).
 2. Extract it into `<Steam>/millennium/plugins/`, so the plugin is in
