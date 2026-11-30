@@ -20,6 +20,7 @@ import { DEFAULTS, useSetting } from "./settings";
 import { backend, type InstalledStoreGame } from "../backend";
 import { MORE_STORES, MORE_STORE_IDS } from "./defaults";
 import { Blocks, ButtonRow, StatRow, ToggleRow } from "./components";
+import { exophaseSummary } from "./exophase-summary";
 
 interface Accounts {
     epic: { found: boolean; private: boolean };
@@ -32,22 +33,6 @@ interface Accounts {
 interface Account {
     signed_in: boolean;
     expired?: boolean;
-}
-
-const EXO_SERVICE_LABELS: Record<string, string> = {
-    xbox: "Xbox",
-    epic: "Epic",
-    gog: "GOG",
-    uplay: "Ubisoft",
-    ubisoft: "Ubisoft",
-    origin: "EA",
-    blizzard: "Battle.net",
-};
-
-function exophaseSummary(exo: Accounts["exophase"]): string {
-    const user = exo?.username || "Connected";
-    const names = Array.from(new Set((exo?.services ?? []).map((s) => EXO_SERVICE_LABELS[s]).filter(Boolean)));
-    return names.length > 0 ? `${user} (${names.join(", ")}). Select to disconnect` : `${user}. Select to disconnect`;
 }
 
 /**

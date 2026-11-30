@@ -5,6 +5,16 @@ All notable changes to **Steam Cartridges: Third Party**. Format follows
 
 ## [Unreleased]
 
+## [0.3.1-beta] - 2026-11-30
+
+Works with the same Steam Cartridges versions as 0.3.0-beta (0.7.6-beta or newer recommended).
+
+### Fixed
+
+- **The Third-party settings panel no longer breaks once Exophase is connected.** An Exophase profile with no linked
+  services crashed the whole panel ("This panel hit an error"), so the other settings and Disconnect were out of reach.
+  The row now shows the username alone when the profile has no linked services.
+
 ## [0.3.0-beta] - 2026-11-28
 
 Works with Steam Cartridges 0.7.3-beta and newer; **0.7.6-beta or newer is recommended** (0.7.4-beta and 0.7.5-beta download
@@ -121,6 +131,8 @@ The first public build. Requires Steam Cartridges 0.7.4-beta or newer. Windows o
   the plugin's own code and settings-panel crashes are written there too. No passwords, tokens, account ids, user names or
   folder paths.
 
-[Unreleased]: https://github.com/gunCannoli/steam-cartridges-third-party/compare/v0.2.1-beta...HEAD
+[Unreleased]: https://github.com/gunCannoli/steam-cartridges-third-party/compare/v0.3.1-beta...HEAD
+[0.3.1-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.3.1-beta
+[0.3.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.3.0-beta
 [0.2.1-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.2.1-beta
 [0.1.0-beta]: https://github.com/gunCannoli/steam-cartridges-third-party/releases/tag/v0.1.0-beta
